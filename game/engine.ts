@@ -25,6 +25,7 @@ import {
   cellKey,
   genEndlessWave,
   upgradeCost,
+  REACTOR_LINK_BONUS,
 } from "./data";
 import type {
   Cell,
@@ -117,6 +118,7 @@ export class GameEngine {
   credits = START_CREDITS;
   powerCap = START_POWER;
   powerUsed = 0;
+  reactorLinkCount = 0;
   hp: number;
   hpMax: number;
 
@@ -186,13 +188,31 @@ export class GameEngine {
     return this.mods.reactorPower + REACTOR_POWER_UP * (level - 1);
   }
 
+  /** pairs of edge-adjacent reactors (exact: |Δcol|+|Δrow| === 1) = active links */
+  reactorLinks(): [Tower, Tower][] {
+    const rs = this.towers.filter((t) => t.def.id === "reactor");
+    const links: [Tower, Tower][] = [];
+    for (let i = 0; i < rs.length; i++)
+      for (let j = i + 1; j < rs.length; j++) {
+        const dx = Math.abs(rs[i].cell.cx - rs[j].cell.cx);
+        const dy = Math.abs(rs[i].cell.cy - rs[j].cell.cy);
+        if (dx + dy === 1) links.push([rs[i], rs[j]]);
+      }
+    return links;
+  }
+
   private recomputePower() {
     this.powerCap = START_POWER;
     this.powerUsed = 0;
+    const rs: Tower[] = [];
     for (const t of this.towers) {
-      if (t.def.id === "reactor") this.powerCap += this.reactorOutput(t.level);
+      if (t.def.id === "reactor") rs.push(t);
       else this.powerUsed += t.def.powerDraw;
     }
+    // grid-link bonus: each active link adds a fraction of the lower-output reactor's own output
+    this.reactorLinkCount = this.reactorLinks().length;
+    this.powerCap += this.reactorLinkCount *
+      Math.round(this.mods.reactorPower * REACTOR_LINK_BONUS);
     const low = this.powerUsed > this.powerCap;
     if (low && !this.browned)
       this.logEvent("POWER SHORTAGE — all towers at half fire rate", "warn");
@@ -958,6 +978,7 @@ export class GameEngine {
         used: this.powerUsed,
         cap: this.powerCap,
         low: this.powerUsed > this.powerCap,
+        links: this.reactorLinkCount,
       },
       hp: this.hp,
       hpMax: this.hpMax,
@@ -967,6 +988,7 @@ export class GameEngine {
       intermissionT: Math.max(0, this.intermissionT),
       cp: this.cp,
       cpMax: CP_MAX,
+      reactors: this.towers.filter((t) => t.def.id === "reactor").length,
       kills: this.kills,
       enemiesAlive: this.enemies.length,
       speed: this.speed,

@@ -217,7 +217,46 @@ export function drawScene(
 
   /* ---- towers ---- */
   if (eng) {
-    for (const tw of eng.towers) drawTower(ctx, tw.def.id, tw, t, eng);
+    /* reactor grid links — draw the connecting line + mark linked reactors */
+    const linkedSet = new Set<number>();
+    if (typeof (eng as any).reactorLinks === "function") {
+      for (const [a, b] of (eng as GameEngine).reactorLinks()) {
+        linkedSet.add(a.tid);
+        linkedSet.add(b.tid);
+        /* pulsing energy line between the two reactors */
+        const pulse = 0.45 + 0.3 * Math.sin(t * 6 + (a.pos.x + b.pos.y) * 0.05);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255,233,74,${pulse})`;
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = "rgba(255,233,74,0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -t * 30;
+        ctx.beginPath();
+        ctx.moveTo(a.pos.x, a.pos.y);
+        ctx.lineTo(b.pos.x, b.pos.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        /* bright energy dot travelling along the link */
+        const k = (t * 0.6 + (a.tid % 5) * 0.2) % 1;
+        ctx.fillStyle = "rgba(255,255,235,0.95)";
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(
+          a.pos.x + (b.pos.x - a.pos.x) * k,
+          a.pos.y + (b.pos.y - a.pos.y) * k,
+          2.5,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    for (const tw of eng.towers) {
+      (tw as any).linked = linkedSet.has(tw.tid);
+      drawTower(ctx, tw.def.id, tw, t, eng);
+    }
     /* selected tower range */
     const sel = eng.towers.find((x) => x.tid === eng.selectedTowerId);
     if (sel && sel.range > 0) {
@@ -601,13 +640,23 @@ function drawTower(
       break;
     }
     case "reactor": {
-      ctx.shadowBlur = 14;
+      const linked = !!(tw as any).linked;
+      ctx.shadowBlur = linked ? 30 + Math.sin(t * 5) * 10 : 14;
       ctx.shadowColor = col;
       ctx.strokeStyle = col;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, 10, 0, Math.PI * 2);
       ctx.stroke();
+      if (linked) {
+        /* radiant glow rings for grid-linked reactors */
+        const gr = 14 + ((t * 16) % 16);
+        ctx.strokeStyle = rgba(col, Math.max(0, 0.6 * (1 - (gr - 14) / 16)));
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, gr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.save();
       ctx.rotate(t * 2);
       for (let i = 0; i < 3; i++) {

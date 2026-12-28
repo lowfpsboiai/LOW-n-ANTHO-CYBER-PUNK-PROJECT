@@ -193,7 +193,7 @@ export interface Snapshot {
   status: GameStatus;
   phase: Phase;
   credits: number;
-  power: { used: number; cap: number; low: boolean };
+  power: { used: number; cap: number; low: boolean; links: number };
   hp: number;
   hpMax: number;
   waveNum: number;
@@ -202,6 +202,7 @@ export interface Snapshot {
   intermissionT: number;
   cp: number;
   cpMax: number;
+  reactors: number;
   kills: number;
   enemiesAlive: number;
   speed: number;

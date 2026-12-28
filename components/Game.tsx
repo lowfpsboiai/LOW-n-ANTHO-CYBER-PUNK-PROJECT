@@ -505,6 +505,15 @@ export default function Game() {
             <span className={`v ${snap?.power.low ? "low" : ""}`}>
               {snap ? `${snap.power.used}/${snap.power.cap}` : "—"}
             </span>
+            {!!snap?.power.links && (
+              <span className="v gridlink" title="Reactor grid links">
+                ⌁{snap.power.links}
+              </span>
+            )}
+          </div>
+          <div className="chip reactors" title="Fusion reactors on the grid">
+            <span className="k">Reactors</span>
+            <span className="v">{snap ? `☢ ${snap.reactors}` : "—"}</span>
           </div>
           <div className="chip hp">
             <span className="k">HQ Integrity</span>

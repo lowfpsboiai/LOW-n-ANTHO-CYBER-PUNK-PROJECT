@@ -189,6 +189,8 @@ body {
 
 .chip.credits { border-left-color: var(--green); }
 .chip.credits .v { color: var(--green); }
+.chip.reactors { border-left-color: var(--yellow); }
+.chip.reactors .v { color: var(--yellow); }
 .chip.hp { border-left-color: var(--red); }
 .chip.hp .v { color: var(--red); }
 .chchip.cp .v,
@@ -312,6 +314,65 @@ body {
 .pbtn svg {
   width: 22px;
   height: 22px;
+}
+
+/* styled hover tooltip for general powers */
+.pbtn {
+  position: relative;
+}
+
+.pbtn .ptip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  width: 210px;
+  padding: 8px 10px;
+  background: rgba(6, 10, 24, 0.96);
+  border: 1px solid rgba(255, 233, 74, 0.55);
+  box-shadow: 0 0 14px rgba(255, 233, 74, 0.25), 0 4px 10px rgba(0, 0, 0, 0.6);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.5px;
+  text-align: left;
+  text-transform: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, transform 0.12s;
+  z-index: 60;
+  white-space: normal;
+}
+
+.pbtn .ptip::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top-color: rgba(255, 233, 74, 0.55);
+}
+
+.pbtn .ptip .tname {
+  display: block;
+  color: var(--yellow);
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.pbtn .ptip .tstat {
+  display: block;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 9px;
+}
+
+.pbtn:hover .ptip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .wavebox {

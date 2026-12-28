@@ -229,6 +229,10 @@ export const UPG_RANGE = 1.12;
 export const UPG_RATE = 0.88;
 export const REACTOR_POWER = 6; // +4 per level
 export const REACTOR_POWER_UP = 4;
+/** bonus output per active reactor link (fraction of a reactor's own output) */
+export const REACTOR_LINK_BONUS = 0.15; // +15% of one reactor's output per link
+/** reactors link only when edge-adjacent (one cell apart, no diagonals) */
+export const REACTOR_LINK_RANGE = CELL + 1;
 
 /* ---- enemies ---- */
 
@@ -509,7 +513,7 @@ export const POWERS: PowerDef[] = [
 
 /* ---- misc balance ---- */
 
-export const START_CREDITS = 300;
+export const START_CREDITS = 999999; // DEBUG: was 300
 export const START_POWER = 6;
 export const BASE_HP = 20;
 export const INTERMISSION = 15;
