@@ -513,15 +513,13 @@ export const POWERS: PowerDef[] = [
 
 /* ---- misc balance ---- */
 
-export const START_CREDITS = 999999; // DEBUG: was 300
-/** DEBUG: true = builds/upgrades are free and never deduct credits. Set false for normal play. */
-export const INFINITE_CREDITS = true;
+export const START_CREDITS = 300;
 export const START_POWER = 6;
 export const BASE_HP = 20;
 export const INTERMISSION = 15;
 export const CP_MAX = 10;
 export const CP_INTERVAL = 12;
 export const EARLY_BONUS_RATE = 2.5;
-export const SELL_REFUND = 0.4;
+export const SELL_REFUND = 0.2;
 /** relocating a tower costs this fraction of everything invested in it */
 export const MOVE_FEE = 0.3;

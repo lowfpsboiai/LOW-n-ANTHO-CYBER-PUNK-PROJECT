@@ -503,16 +503,20 @@ body {
 }
 
 .tdetail {
-  display: none;
+  display: block;
   grid-column: 1 / -1;
   font-size: 10px;
   color: var(--dim);
   line-height: 1.5;
-  padding: 2px 4px 4px;
+  padding: 6px 4px 2px;
+  min-height: 30px;
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
 }
 
-.arsenalWrap:hover .tdetail.on {
-  display: block;
+.tdetail b {
+  color: var(--cyan);
+  font-weight: normal;
 }
 
 /* selected tower panel */

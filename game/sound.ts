@@ -58,6 +58,7 @@ class SoundFX {
   private musicBus: GainNode | null = null;
   private busesReady = false;
   private musicTimer: ReturnType<typeof setInterval> | null = null;
+  private musicVoices: OscillatorNode[] = [];
   private barIdx = 0;
   private nextBarAt = 0;
 
@@ -108,14 +109,28 @@ class SoundFX {
   }
 
   /**
-   * cinematic shutdown: both buses sweep down ("zhooomm") over `sec`,
-   * an airy descending whoosh rides on top, then everything is silent.
+   * cinematic shutdown: buses sweep down, a clean descending whoosh plays,
+   * ALL pending music notes are killed, then silence. No stray dings.
    */
-  powerDown(sec = 1.5) {
+  powerDown(sec = 1.2) {
     if (!this.ctx) return;
+    this.muted = true; /* stop new sfx + music scheduling immediately */
+    if (this.musicTimer) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
     const now = this.ctx.currentTime;
-    const t0 = now;
     const tEnd = now + sec;
+
+    /* kill every already-scheduled music voice */
+    for (const osc of this.musicVoices) {
+      try {
+        osc.stop(now);
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.musicVoices = [];
 
     /* sweep both buses to zero */
     for (const bus of [this.sfxBus, this.musicBus]) {
@@ -126,7 +141,7 @@ class SoundFX {
       g.exponentialRampToValueAtTime(0.0001, tEnd);
     }
 
-    /* descending whoosh: filtered noise gliding down 2 octaves */
+    /* descending whoosh: filtered noise gliding down 2 octaves (direct out) */
     const len = Math.floor(this.ctx.sampleRate * sec);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
@@ -135,35 +150,48 @@ class SoundFX {
     src.buffer = buf;
     const f = this.ctx.createBiquadFilter();
     f.type = "lowpass";
-    f.frequency.setValueAtTime(2400, t0);
+    f.frequency.setValueAtTime(2400, now);
     f.frequency.exponentialRampToValueAtTime(90, tEnd);
     f.Q.value = 6;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.12);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.1, now + 0.12);
     g.gain.exponentialRampToValueAtTime(0.0001, tEnd);
     src.connect(f).connect(g).connect(this.ctx.destination);
-    src.start(t0);
+    src.start(now);
     src.stop(tEnd);
 
-    /* low sub "room" thump as the lights go out */
+    /* low sub thump as the lights go out */
     const sub = this.ctx.createOscillator();
     sub.type = "sine";
-    sub.frequency.setValueAtTime(120, t0);
+    sub.frequency.setValueAtTime(120, now);
     sub.frequency.exponentialRampToValueAtTime(30, tEnd);
     const sg = this.ctx.createGain();
-    sg.gain.setValueAtTime(0.0001, t0);
-    sg.gain.exponentialRampToValueAtTime(0.09, t0 + 0.1);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.exponentialRampToValueAtTime(0.08, now + 0.1);
     sg.gain.exponentialRampToValueAtTime(0.0001, tEnd);
     sub.connect(sg).connect(this.ctx.destination);
-    sub.start(t0);
+    sub.start(now);
     sub.stop(tEnd + 0.05);
+  }
 
-    /* restore bus levels (still muted, ready for unmute) */
-    setTimeout(() => {
-      if (this.sfxBus) this.sfxBus.gain.value = this.sfx * this.master;
-      if (this.musicBus) this.musicBus.gain.value = this.music * this.master;
-    }, sec * 1000 + 60);
+  /** bring sound back: sweep buses up over 0.4s and restart the music clock */
+  powerUp() {
+    this.muted = false;
+    this.init();
+    if (this.ctx && this.sfxBus && this.musicBus) {
+      const now = this.ctx.currentTime;
+      for (const [bus, v] of [
+        [this.sfxBus, this.sfx],
+        [this.musicBus, this.music],
+      ] as [GainNode, number][]) {
+        bus.gain.cancelScheduledValues(now);
+        bus.gain.setValueAtTime(0.0001, now);
+        bus.gain.exponentialRampToValueAtTime(Math.max(0.0001, v * this.master), now + 0.4);
+      }
+    }
+    this.startMusic();
+    this.play("power");
   }
 
   /* ============ generative neon music ============ */
@@ -203,6 +231,7 @@ class SoundFX {
     bass.connect(bg).connect(this.musicBus);
     bass.start(at);
     bass.stop(at + BAR + 0.05);
+    this.musicVoices.push(bass);
 
     /* warm pad chord (detuned triangle) */
     for (let i = 0; i < chord.triad.length; i++) {
@@ -219,6 +248,7 @@ class SoundFX {
         osc.connect(g).connect(this.musicBus);
         osc.start(at);
         osc.stop(at + BAR * 0.95 + 0.05);
+        this.musicVoices.push(osc);
       }
     }
 
@@ -241,7 +271,12 @@ class SoundFX {
       osc.connect(g).connect(this.musicBus);
       osc.start(noteAt);
       osc.stop(noteAt + 0.95);
+      this.musicVoices.push(osc);
     }
+
+    /* prune finished voices */
+    if (this.musicVoices.length > 64)
+      this.musicVoices = this.musicVoices.slice(-32);
   }
 
   private tone(

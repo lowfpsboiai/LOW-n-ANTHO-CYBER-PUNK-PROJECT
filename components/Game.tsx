@@ -135,6 +135,7 @@ export default function Game() {
   const [powerSel, setPowerSel] = useState<PowerId | null>(null);
   const [muted, setMuted] = useState(false);
   const [showRanges, setShowRanges] = useState(false);
+  const [hoverTower, setHoverTower] = useState<TowerKind | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"sound" | "keys">("sound");
   const [binds, setBinds] = useState<BindMap>(DEFAULT_BINDS);
@@ -354,23 +355,45 @@ export default function Game() {
       return;
     }
 
-        /* move tower */
+    /* move tower — but left-clicking any tower always targets it instead */
     if (eng.moveArmed) {
+      const clicked = eng.towerAt(cell.cx, cell.cy);
+      if (clicked && clicked.tid === eng.selectedTowerId) {
+        /* clicked itself: cancel move quietly */
+        eng.moveArmed = false;
+        refresh();
+        return;
+      }
+      if (clicked) {
+        /* swap selection to the clicked tower */
+        eng.moveArmed = false;
+        eng.selectAt(cell);
+        refresh();
+        return;
+      }
       const res = eng.moveSelected(cell);
       if (!res.ok) flashToast(res.msg);
       refresh();
       return;
     }
 
-    /* build */
+    /* build — but left-clicking an existing tower always targets it */
     if (buildSel) {
+      const clicked = eng.towerAt(cell.cx, cell.cy);
+      if (clicked) {
+        eng.selectAt(cell);
+        setBuildSel(null);
+        refresh();
+        return;
+      }
       const res = eng.build(buildSel, cell);
       if (!res.ok) flashToast(res.msg);
       refresh();
       return;
     }
 
-    /* select */
+    /* select — any tower takes priority: left-clicking a tower while another
+       is selected simply swaps the selection to the clicked tower */
     eng.selectAt(cell);
     refresh();
   };
@@ -443,19 +466,13 @@ export default function Game() {
   };
 
   const toggleMute = () => {
-    const m = !muted;
-    if (m) {
-      /* power-down: everything fades/sweeps away over 1.5s, then silence */
-      sfx.powerDown(1.5);
-      setTimeout(() => {
-        sfx.muted = true;
-        setMuted(true);
-      }, 1500);
+    if (!muted) {
+      /* button flips NOW; buses fade + whoosh plays, then silence */
+      setMuted(true);
+      sfx.powerDown(1.2);
     } else {
-      sfx.muted = false;
-      sfx.init();
-      sfx.play("power");
       setMuted(false);
+      sfx.powerUp();
     }
   };
 
@@ -477,6 +494,17 @@ export default function Game() {
   const toggleRanges = () => {
     setShowRanges((r) => !r);
     sfx.play("click");
+  };
+
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminCredits, setAdminCredits] = useState(false);
+
+  const toggleAdminCredits = () => {
+    const on = !adminCredits;
+    setAdminCredits(on);
+    engineRef.current?.setAdminCredits(on);
+    refresh();
+    sfx.play("power");
   };
 
   /* ---------- derived ---------- */
@@ -619,6 +647,75 @@ export default function Game() {
             [ RESUME ]
           </button>
         </div>
+      </div>
+    </div>
+  );
+
+  const adminPanel = (
+    <div
+      style={{
+        position: "absolute",
+        top: 46,
+        right: 12,
+        zIndex: 30,
+        width: 230,
+        background: "rgba(8,10,22,0.96)",
+        border: "1px solid var(--yellow)",
+        boxShadow: "0 0 18px rgba(255,233,74,0.25)",
+        padding: "12px 14px",
+        fontSize: 11,
+        letterSpacing: 1,
+      }}
+    >
+      <div
+        style={{
+          fontFamily: "Orbitron, monospace",
+          fontWeight: 700,
+          fontSize: 12,
+          color: "var(--yellow)",
+          letterSpacing: 2,
+          marginBottom: 10,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        ADMIN PANEL
+        <button
+          style={{
+            background: "none",
+            border: "none",
+            color: "var(--dim)",
+            cursor: "pointer",
+            fontSize: 14,
+            lineHeight: 1,
+          }}
+          onClick={() => setAdminOpen(false)}
+          title="Close admin panel"
+        >
+          ×
+        </button>
+      </div>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          cursor: "pointer",
+          padding: "6px 0",
+          color: adminCredits ? "var(--green)" : "var(--dim)",
+        }}
+      >
+        <input
+          type="checkbox"
+          checked={adminCredits}
+          onChange={toggleAdminCredits}
+          style={{ accentColor: "#ffe94a" }}
+        />
+        INFINITE CREDITS {adminCredits ? "ON" : "OFF"}
+      </label>
+      <div style={{ marginTop: 6, fontSize: 9, color: "var(--dim)", letterSpacing: 1 }}>
+        BUILDS &amp; UPGRADES FREE WHILE ON
       </div>
     </div>
   );
@@ -818,6 +915,18 @@ export default function Game() {
               className="gearBtn"
               onClick={() => {
                 sfx.init();
+                setAdminOpen((o) => !o);
+              }}
+              title="Admin panel"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M13 2 L5 14 L11 14 L9 22 L19 9 L13 9 Z" />
+              </svg>
+            </button>
+            <button
+              className="gearBtn"
+              onClick={() => {
+                sfx.init();
                 setSettingsOpen(true);
               }}
               title="Settings"
@@ -943,6 +1052,7 @@ export default function Game() {
             {screen === "game" && snap?.status === "victory" && victoryOverlay}
             {screen === "game" && pausedOverlay}
             {settingsOpen && settingsOverlay}
+            {adminOpen && screen === "game" && adminPanel}
           </div>
 
           {/* ============ underbar ============ */}
@@ -1016,31 +1126,42 @@ export default function Game() {
                 const cost = effectiveCost(kind);
                 const affordable = !snap || snap.credits >= cost;
                 return (
-                  <div key={kind}>
-                    <div
-                      className={`tcard ${buildSel === kind ? "sel" : ""} ${affordable ? "" : "off"}`}
-                      style={{ ["--tcol" as string]: def.color }}
-                      onClick={() => doBuildSelect(kind)}
-                      title={def.desc}
-                    >
-                      <div className="ticon" style={{ color: def.color }}>
-                        <TowerIcon kind={kind} color={def.color} />
-                      </div>
-                      <div className="tinfo">
-                        <div className="tname">{def.name}</div>
-                        <div className="tmeta">
-                          <span className="cost">${cost}</span>
-                          {def.powerDraw > 0 && (
-                            <span className="pw"> / {def.powerDraw}PW</span>
-                          )}
-                        </div>
-                      </div>
-                      <span className="hotkey">{i + 1}</span>
+                  <div
+                    key={kind}
+                    className={`tcard ${buildSel === kind ? "sel" : ""} ${affordable ? "" : "off"}`}
+                    style={{ ["--tcol" as string]: def.color }}
+                    onClick={() => doBuildSelect(kind)}
+                    onMouseEnter={() => setHoverTower(kind)}
+                    onMouseLeave={() => setHoverTower((h) => (h === kind ? null : h))}
+                  >
+                    <div className="ticon" style={{ color: def.color }}>
+                      <TowerIcon kind={kind} color={def.color} />
                     </div>
-                    <div className="tdetail on">{def.desc}</div>
+                    <div className="tinfo">
+                      <div className="tname">{def.name}</div>
+                      <div className="tmeta">
+                        <span className="cost">${cost}</span>
+                        {def.powerDraw > 0 && (
+                          <span className="pw"> / {def.powerDraw}PW</span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="hotkey">{i + 1}</span>
                   </div>
                 );
               })}
+            </div>
+            <div className="tdetail">
+              {(() => {
+                const k = hoverTower || buildSel;
+                if (!k) return <i>hover a tower for details…</i>;
+                const d = TOWERS[k];
+                return (
+                  <>
+                    <b>{d.name}</b> — {d.desc}
+                  </>
+                );
+              })()}
             </div>
           </div>
 
