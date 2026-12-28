@@ -11,6 +11,7 @@ type Kind =
   | "build"
   | "upgrade"
   | "sell"
+  | "move"
   | "leak"
   | "wave"
   | "clear"
@@ -35,9 +36,30 @@ const MIN_GAP: Partial<Record<Kind, number>> = {
   boom: 0.1,
 };
 
+/* ---- generative neon ambience ---- */
+
+/* chord loop: Am — F — C — G */
+const CHORDS: { root: number; triad: number[] }[] = [
+  { root: 110.0, triad: [220.0, 261.63, 329.63] },
+  { root: 87.31, triad: [174.61, 220.0, 261.63] },
+  { root: 130.81, triad: [261.63, 329.63, 392.0] },
+  { root: 98.0, triad: [196.0, 246.94, 293.66] },
+];
+const BAR = 4.0; /* seconds per chord */
+const SLOT = 0.5; /* scheduler granularity (8 slots / bar) */
+
 class SoundFX {
   ctx: AudioContext | null = null;
   muted = false;
+  master = 0.8;
+  sfx = 0.8;
+  music = 0.5;
+  private sfxBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private busesReady = false;
+  private musicTimer: ReturnType<typeof setInterval> | null = null;
+  private barIdx = 0;
+  private nextBarAt = 0;
 
   init() {
     if (!this.ctx) {
@@ -51,7 +73,175 @@ class SoundFX {
         this.ctx = null;
       }
     }
+    if (this.ctx && !this.busesReady) {
+      this.sfxBus = this.ctx.createGain();
+      this.musicBus = this.ctx.createGain();
+      this.sfxBus.gain.value = this.sfx;
+      this.musicBus.gain.value = this.music;
+      this.sfxBus.connect(this.ctx.destination);
+      this.musicBus.connect(this.ctx.destination);
+      this.busesReady = true;
+      this.startMusic();
+    }
     if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+  }
+
+  /** master gain node that sfx + music buses feed into */
+  private get out(): AudioNode {
+    return this.sfxBus || this.ctx!.destination;
+  }
+
+  setMaster(v: number) {
+    this.master = Math.max(0, Math.min(1, v));
+    if (this.sfxBus) this.sfxBus.gain.value = this.sfx * this.master;
+    if (this.musicBus) this.musicBus.gain.value = this.music * this.master;
+  }
+
+  setSfx(v: number) {
+    this.sfx = Math.max(0, Math.min(1, v));
+    if (this.sfxBus) this.sfxBus.gain.value = this.sfx * this.master;
+  }
+
+  setMusic(v: number) {
+    this.music = Math.max(0, Math.min(1, v));
+    if (this.musicBus) this.musicBus.gain.value = this.music * this.master;
+  }
+
+  /**
+   * cinematic shutdown: both buses sweep down ("zhooomm") over `sec`,
+   * an airy descending whoosh rides on top, then everything is silent.
+   */
+  powerDown(sec = 1.5) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const t0 = now;
+    const tEnd = now + sec;
+
+    /* sweep both buses to zero */
+    for (const bus of [this.sfxBus, this.musicBus]) {
+      if (!bus) continue;
+      const g = bus.gain;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.exponentialRampToValueAtTime(0.0001, tEnd);
+    }
+
+    /* descending whoosh: filtered noise gliding down 2 octaves */
+    const len = Math.floor(this.ctx.sampleRate * sec);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(2400, t0);
+    f.frequency.exponentialRampToValueAtTime(90, tEnd);
+    f.Q.value = 6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+    src.connect(f).connect(g).connect(this.ctx.destination);
+    src.start(t0);
+    src.stop(tEnd);
+
+    /* low sub "room" thump as the lights go out */
+    const sub = this.ctx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(120, t0);
+    sub.frequency.exponentialRampToValueAtTime(30, tEnd);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t0);
+    sg.gain.exponentialRampToValueAtTime(0.09, t0 + 0.1);
+    sg.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+    sub.connect(sg).connect(this.ctx.destination);
+    sub.start(t0);
+    sub.stop(tEnd + 0.05);
+
+    /* restore bus levels (still muted, ready for unmute) */
+    setTimeout(() => {
+      if (this.sfxBus) this.sfxBus.gain.value = this.sfx * this.master;
+      if (this.musicBus) this.musicBus.gain.value = this.music * this.master;
+    }, sec * 1000 + 60);
+  }
+
+  /* ============ generative neon music ============ */
+
+  private startMusic() {
+    if (this.musicTimer || !this.ctx) return;
+    this.nextBarAt = this.ctx.currentTime + 0.1;
+    this.musicTimer = setInterval(() => this.scheduleMusic(), 200);
+  }
+
+  private scheduleMusic() {
+    if (!this.ctx || !this.musicBus) return;
+    if (this.muted || this.master <= 0 || this.music <= 0) {
+      /* keep the clock rolling but stay silent */
+      this.nextBarAt = Math.max(this.nextBarAt, this.ctx.currentTime + 0.1);
+      return;
+    }
+    while (this.nextBarAt < this.ctx.currentTime + 0.5) {
+      this.playBar(this.nextBarAt, this.barIdx++);
+      this.nextBarAt += BAR;
+    }
+  }
+
+  /** one 4-second bar: bass drone, soft pad chord, sparse arp notes */
+  private playBar(at: number, idx: number) {
+    if (!this.ctx || !this.musicBus) return;
+    const chord = CHORDS[idx % CHORDS.length];
+
+    /* deep bass drone */
+    const bass = this.ctx.createOscillator();
+    bass.type = "sine";
+    bass.frequency.value = chord.root;
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.0001, at);
+    bg.gain.exponentialRampToValueAtTime(0.16, at + 0.6);
+    bg.gain.exponentialRampToValueAtTime(0.0001, at + BAR);
+    bass.connect(bg).connect(this.musicBus);
+    bass.start(at);
+    bass.stop(at + BAR + 0.05);
+
+    /* warm pad chord (detuned triangle) */
+    for (let i = 0; i < chord.triad.length; i++) {
+      const f = chord.triad[i];
+      for (let d = 0; d < 2; d++) {
+        const osc = this.ctx.createOscillator();
+        osc.type = "triangle";
+        osc.frequency.value = f;
+        osc.detune.value = d === 0 ? -6 : 6;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.035, at + 1.2);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + BAR * 0.95);
+        osc.connect(g).connect(this.musicBus);
+        osc.start(at);
+        osc.stop(at + BAR * 0.95 + 0.05);
+      }
+    }
+
+    /* sparse pentatonic arp, pseudo-random but seeded per bar */
+    const scale = [0, 3, 5, 7, 10];
+    const rootHz = chord.root * 4;
+    for (let s = 0; s < 8; s++) {
+      const r = Math.abs(Math.sin(idx * 12.9898 + s * 78.233) * 43758.5453) % 1;
+      if (r > 0.42) continue; /* play ~58% of slots */
+      const semis = scale[Math.floor(r * 97) % scale.length];
+      const f = rootHz * Math.pow(2, semis / 12);
+      const noteAt = at + s * SLOT;
+      const osc = this.ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, noteAt);
+      g.gain.exponentialRampToValueAtTime(0.05, noteAt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, noteAt + 0.9);
+      osc.connect(g).connect(this.musicBus);
+      osc.start(noteAt);
+      osc.stop(noteAt + 0.95);
+    }
   }
 
   private tone(
@@ -70,9 +260,40 @@ class SoundFX {
     if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(this.ctx.destination);
+    osc.connect(g).connect(this.out);
     osc.start(t);
     osc.stop(t + dur + 0.02);
+  }
+
+  /** soft neon chime: mellow sine with a gentle upward shimmer and airy decay */
+  private chime(freq: number, dur: number, vol: number, shimmerTo?: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.connect(this.out);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, t);
+    if (shimmerTo) osc.frequency.exponentialRampToValueAtTime(shimmerTo, t + dur);
+    osc.connect(g);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+
+    /* faint octave harmonic for glow */
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(freq * 2, t);
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t);
+    g2.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.02);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.7);
+    osc2.connect(g2).connect(this.out);
+    osc2.start(t);
+    osc2.stop(t + dur * 0.7 + 0.02);
   }
 
   private noise(dur: number, vol: number, freq: number) {
@@ -89,12 +310,12 @@ class SoundFX {
     f.frequency.value = freq;
     const g = this.ctx.createGain();
     g.gain.value = vol;
-    src.connect(f).connect(g).connect(this.ctx.destination);
+    src.connect(f).connect(g).connect(this.out);
     src.start(t);
   }
 
   play(kind: Kind) {
-    if (this.muted || !this.ctx) return;
+    if (this.muted || !this.ctx || this.master <= 0) return;
     const now = performance.now();
     const gap = MIN_GAP[kind];
     if (gap) {
@@ -128,16 +349,19 @@ class SoundFX {
         this.tone(140, 0.25, "square", 0.06, 50);
         break;
       case "build":
-        this.tone(420, 0.08, "square", 0.05);
-        setTimeout(() => this.ctx && this.tone(640, 0.1, "square", 0.05), 70);
+        /* soft neon chime: warm sine with gentle shimmer */
+        this.chime(520, 0.18, 0.04, 784);
         break;
       case "upgrade":
-        this.tone(520, 0.09, "square", 0.06);
-        setTimeout(() => this.ctx && this.tone(780, 0.09, "square", 0.06), 80);
-        setTimeout(() => this.ctx && this.tone(1040, 0.12, "square", 0.06), 160);
+        this.chime(523, 0.16, 0.045, 784);
+        setTimeout(() => this.ctx && this.chime(659, 0.16, 0.045, 988), 90);
+        setTimeout(() => this.ctx && this.chime(784, 0.22, 0.05, 1175), 180);
         break;
       case "sell":
-        this.tone(600, 0.1, "sawtooth", 0.04, 200);
+        this.chime(784, 0.14, 0.035, 523);
+        break;
+      case "move":
+        this.chime(440, 0.14, 0.035, 660);
         break;
       case "leak":
         this.tone(200, 0.35, "sawtooth", 0.1, 120);
@@ -178,7 +402,7 @@ class SoundFX {
         );
         break;
       case "click":
-        this.tone(1000, 0.03, "square", 0.03);
+        this.chime(880, 0.07, 0.025, 1174);
         break;
     }
   }

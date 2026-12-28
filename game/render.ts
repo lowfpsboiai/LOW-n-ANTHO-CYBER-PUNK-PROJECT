@@ -215,6 +215,23 @@ export function drawScene(
     ctx.restore();
   }
 
+  /* ---- always-on range circles ---- */
+  if (eng && ui.showRanges) {
+    ctx.save();
+    for (const tw of eng.towers) {
+      if (tw.range <= 0) continue;
+      if (tw.tid === eng.selectedTowerId) continue; /* selected gets its own clean marker */
+      ctx.strokeStyle = rgba(tw.def.color, 0.28);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([2, 6]);
+      ctx.beginPath();
+      ctx.arc(tw.pos.x, tw.pos.y, tw.range, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   /* ---- towers ---- */
   if (eng) {
     /* reactor grid links — draw the connecting line + mark linked reactors */
@@ -255,15 +272,20 @@ export function drawScene(
     }
     for (const tw of eng.towers) {
       (tw as any).linked = linkedSet.has(tw.tid);
-      drawTower(ctx, tw.def.id, tw, t, eng);
+      drawTower(ctx, tw.def.id, tw, t, eng, ui.showRanges);
     }
-    /* selected tower range */
+    /* selected tower range — always shown, clean and readable */
     const sel = eng.towers.find((x) => x.tid === eng.selectedTowerId);
     if (sel && sel.range > 0) {
       ctx.save();
-      ctx.strokeStyle = rgba(sel.def.color, 0.55);
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 7]);
+      ctx.fillStyle = rgba(sel.def.color, 0.06);
+      ctx.beginPath();
+      ctx.arc(sel.pos.x, sel.pos.y, sel.range, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rgba(sel.def.color, 0.8);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = -t * 22;
       ctx.beginPath();
       ctx.arc(sel.pos.x, sel.pos.y, sel.range, 0, Math.PI * 2);
       ctx.stroke();
@@ -483,7 +505,8 @@ function drawTower(
   kind: string,
   tw: { pos: { x: number; y: number }; level: number; angle: number; flashT: number; range: number; def: { color: string; aura?: string } },
   t: number,
-  eng: GameEngine
+  eng: GameEngine,
+  showRanges: boolean
 ) {
   const { x, y } = tw.pos;
   const col = tw.def.color;
@@ -500,14 +523,16 @@ function drawTower(
 
   if (tw.def.aura === "buff") {
     /* uplink aura circle */
-    ctx.strokeStyle = rgba(col, 0.25 + Math.sin(t * 2) * 0.1);
-    ctx.setLineDash([4, 8]);
-    ctx.beginPath();
-    ctx.arc(0, 0, tw.range, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (showRanges) {
+      ctx.strokeStyle = rgba(col, 0.25 + Math.sin(t * 2) * 0.1);
+      ctx.setLineDash([4, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, tw.range, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
-  if (tw.def.aura === "slow" || tw.def.aura === "burnfield") {
+  if ((tw.def.aura === "slow" || tw.def.aura === "burnfield") && showRanges) {
     ctx.strokeStyle = rgba(col, 0.18);
     ctx.setLineDash([3, 9]);
     ctx.beginPath();

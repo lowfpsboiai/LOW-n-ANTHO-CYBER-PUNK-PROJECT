@@ -8,6 +8,7 @@ import {
   DOCTRINES,
   EARLY_BONUS_RATE,
   ENEMIES,
+  INFINITE_CREDITS,
   INTERMISSION,
   PATH,
   REACTOR_POWER,
@@ -25,6 +26,7 @@ import {
   cellKey,
   genEndlessWave,
   upgradeCost,
+  MOVE_FEE,
   REACTOR_LINK_BONUS,
 } from "./data";
 import type {
@@ -82,7 +84,7 @@ const MODS: Record<DoctrineId, DoctrineMods> = {
     costMult: 1,
     incomeMult: 1,
     enemyHpMult: 1,
-    refund: 0.8,
+    refund: 0.5,
     hpMax: 30,
     reactorCostMult: 0.75,
     reactorPower: 8,
@@ -93,7 +95,7 @@ const MODS: Record<DoctrineId, DoctrineMods> = {
     costMult: 0.8,
     incomeMult: 1.3,
     enemyHpMult: 1.1,
-    refund: 0.9,
+    refund: 0.55,
     hpMax: BASE_HP,
     reactorCostMult: 1,
     reactorPower: REACTOR_POWER,
@@ -142,6 +144,7 @@ export class GameEngine {
   spawnT = 0;
 
   selectedTowerId: number | null = null;
+  moveArmed = false;
   browned = false;
 
   private eid = 1;
@@ -240,7 +243,7 @@ export class GameEngine {
   build(kind: TowerKind, cell: Cell): { ok: boolean; msg: string } {
     if (this.status !== "playing") return { ok: false, msg: "Game over" };
     const def = TOWERS[kind];
-    const cost = this.costOf(kind);
+    const cost = INFINITE_CREDITS ? 0 : this.costOf(kind);
     if (this.occupied.has(cellKey(cell.cx, cell.cy)))
       return { ok: false, msg: "Cell occupied" };
     if (this.credits < cost) return { ok: false, msg: "Not enough credits" };
@@ -280,7 +283,7 @@ export class GameEngine {
     const t = this.towers.find((x) => x.tid === this.selectedTowerId);
     if (!t) return { ok: false, msg: "No tower selected" };
     if (t.level >= MAX_LEVEL) return { ok: false, msg: "Max level" };
-    const cost = upgradeCost(t.def);
+    const cost = INFINITE_CREDITS ? 0 : upgradeCost(t.def);
     if (this.credits < cost) return { ok: false, msg: "Not enough credits" };
     this.credits -= cost;
     t.spent += cost;
@@ -316,6 +319,39 @@ export class GameEngine {
   setTargetMode(mode: TargetMode) {
     const t = this.towers.find((x) => x.tid === this.selectedTowerId);
     if (t) t.targetMode = mode;
+  }
+
+  /** arm move mode: next valid grid click relocates the selected tower */
+  beginMove(): { ok: boolean; msg: string } {
+    const t = this.towers.find((x) => x.tid === this.selectedTowerId);
+    if (!t) return { ok: false, msg: "No tower selected" };
+    this.moveArmed = true;
+    return { ok: true, msg: "ok" };
+  }
+
+  moveSelected(cell: Cell): { ok: boolean; msg: string } {
+    const t = this.towers.find((x) => x.tid === this.selectedTowerId);
+    if (!t) return { ok: false, msg: "No tower selected" };
+    if (this.occupied.has(cellKey(cell.cx, cell.cy)))
+      return { ok: false, msg: "Cell occupied" };
+    const fee = Math.floor(t.spent * MOVE_FEE);
+    if (this.credits < fee)
+      return { ok: false, msg: `Relocation fee $${fee} — not enough credits` };
+    this.occupied.delete(cellKey(t.cell.cx, t.cell.cy));
+    t.cell = cell;
+    t.pos = cellCenter(cell.cx, cell.cy);
+    this.occupied.set(cellKey(cell.cx, cell.cy), t.tid);
+    this.credits -= fee;
+    this.moveArmed = false;
+    this.recalcBuffs();
+    sfx.play("move");
+    this.logEvent(
+      fee > 0
+        ? `${t.def.name} relocated [-$${fee}]`
+        : `${t.def.name} relocated`,
+      "info"
+    );
+    return { ok: true, msg: "ok" };
   }
 
   selectAt(cell: Cell) {

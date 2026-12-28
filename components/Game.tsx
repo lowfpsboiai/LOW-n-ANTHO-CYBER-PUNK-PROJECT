@@ -14,6 +14,16 @@ import {
   WAVES,
 } from "@/game/data";
 import { sfx } from "@/game/sound";
+import {
+  ACTION_LABELS,
+  ACTION_ORDER,
+  DEFAULT_BINDS,
+  codeLabel,
+  loadBinds,
+  saveBinds,
+  type Action,
+  type BindMap,
+} from "@/game/keybinds";
 import type { DoctrineId, HoverUi, PowerId, Snapshot, TowerKind } from "@/game/types";
 
 /* ---------- tiny svg icons ---------- */
@@ -124,6 +134,14 @@ export default function Game() {
   const [buildSel, setBuildSel] = useState<TowerKind | null>(null);
   const [powerSel, setPowerSel] = useState<PowerId | null>(null);
   const [muted, setMuted] = useState(false);
+  const [showRanges, setShowRanges] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"sound" | "keys">("sound");
+  const [binds, setBinds] = useState<BindMap>(DEFAULT_BINDS);
+  const [listening, setListening] = useState<Action | null>(null);
+  const [master, setMaster] = useState(0.8);
+  const [sfxVol, setSfxVol] = useState(0.8);
+  const [musicVol, setMusicVol] = useState(0.5);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
   const engineRef = useRef<GameEngine | null>(null);
@@ -133,9 +151,17 @@ export default function Game() {
     buildSel: null,
     powerSel: null,
     mouse: null,
+    showRanges: false,
   });
   const toastId = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bindsRef = useRef(binds);
+  bindsRef.current = binds;
+
+  /* load persisted binds once */
+  useEffect(() => {
+    setBinds(loadBinds());
+  }, []);
 
   const flashToast = useCallback((text: string) => {
     toastId.current++;
@@ -152,7 +178,8 @@ export default function Game() {
   useEffect(() => {
     uiRef.current.buildSel = buildSel;
     uiRef.current.powerSel = powerSel;
-  }, [buildSel, powerSel]);
+    uiRef.current.showRanges = showRanges;
+  }, [buildSel, powerSel, showRanges]);
 
   /* ---------- game loop ---------- */
   useEffect(() => {
@@ -194,29 +221,99 @@ export default function Game() {
   /* ---------- keyboard ---------- */
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
+      /* --- rebind capture mode --- */
+      if (listening) {
+        ev.preventDefault();
+        if (ev.code === "Escape" || ev.key === "Escape") {
+          setListening(null);
+          return;
+        }
+        /* derive a stable code; some layouts/synthetic events send empty code */
+        const code =
+          ev.code ||
+          (ev.key && ev.key.length === 1
+            ? /^([a-zA-Z])$/.test(ev.key)
+              ? "Key" + ev.key.toUpperCase()
+              : /^([0-9])$/.test(ev.key)
+                ? "Digit" + ev.key
+                : ""
+            : "");
+        if (!code) return; /* ignore empty/unknown codes — keep listening */
+        setBinds((prev) => {
+          const next = { ...prev };
+          for (const a of ACTION_ORDER) if (next[a] === code && a !== listening) next[a] = "";
+          next[listening] = code;
+          saveBinds(next);
+          return next;
+        });
+        sfx.play("click");
+        setListening(null);
+        return;
+      }
+      if (settingsOpen) {
+        if (ev.code === "Escape") setSettingsOpen(false);
+        return;
+      }
       if (screen !== "game") return;
       const eng = engineRef.current;
       if (!eng) return;
-      if (ev.code === "Space") {
-        ev.preventDefault();
-        eng.paused = !eng.paused;
-        refresh();
-      }
-      if (ev.key === "Escape") {
-        setBuildSel(null);
-        setPowerSel(null);
-        eng.selectedTowerId = null;
-        refresh();
-      }
-      const n = parseInt(ev.key, 10);
-      if (n >= 1 && n <= TOWER_ORDER.length) {
-        setPowerSel(null);
-        setBuildSel(TOWER_ORDER[n - 1]);
+
+      const hit = (Object.keys(bindsRef.current) as Action[]).find(
+        (a) => bindsRef.current[a] === ev.code
+      );
+      if (!hit) return;
+      ev.preventDefault();
+
+      switch (hit) {
+        case "pause":
+          eng.paused = !eng.paused;
+          refresh();
+          break;
+        case "cancel":
+          setBuildSel(null);
+          setPowerSel(null);
+          eng.selectedTowerId = null;
+          eng.moveArmed = false;
+          refresh();
+          break;
+        case "ranges":
+          setShowRanges((r) => !r);
+          sfx.play("click");
+          break;
+        case "upgrade": {
+          const res = eng.upgradeSelected();
+          if (!res.ok) flashToast(res.msg);
+          refresh();
+          break;
+        }
+        case "sell": {
+          const res = eng.sellSelected();
+          if (!res.ok) flashToast(res.msg);
+          refresh();
+          break;
+        }
+        case "move": {
+          const res = eng.beginMove();
+          if (!res.ok) flashToast(res.msg);
+          refresh();
+          break;
+        }
+        default: {
+          /* tower slots 1-8 */
+          const m = /^slot([1-8])$/.exec(hit);
+          if (m) {
+            const idx = parseInt(m[1], 10) - 1;
+            if (idx < TOWER_ORDER.length) {
+              setPowerSel(null);
+              setBuildSel(TOWER_ORDER[idx]);
+            }
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [screen, refresh]);
+  }, [screen, refresh, listening, settingsOpen, flashToast]);
 
   /* ---------- canvas input ---------- */
   const toCanvas = (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -253,6 +350,14 @@ export default function Game() {
       const res = eng.usePower(powerSel, x, y);
       if (!res.ok) flashToast(res.msg);
       setPowerSel(null);
+      refresh();
+      return;
+    }
+
+        /* move tower */
+    if (eng.moveArmed) {
+      const res = eng.moveSelected(cell);
+      if (!res.ok) flashToast(res.msg);
       refresh();
       return;
     }
@@ -339,8 +444,39 @@ export default function Game() {
 
   const toggleMute = () => {
     const m = !muted;
-    setMuted(m);
-    sfx.muted = m;
+    if (m) {
+      /* power-down: everything fades/sweeps away over 1.5s, then silence */
+      sfx.powerDown(1.5);
+      setTimeout(() => {
+        sfx.muted = true;
+        setMuted(true);
+      }, 1500);
+    } else {
+      sfx.muted = false;
+      sfx.init();
+      sfx.play("power");
+      setMuted(false);
+    }
+  };
+
+  const setVolume = (v: number) => {
+    setMaster(v);
+    sfx.setMaster(v);
+  };
+
+  const setSfxVolume = (v: number) => {
+    setSfxVol(v);
+    sfx.setSfx(v);
+  };
+
+  const setMusicVolume = (v: number) => {
+    setMusicVol(v);
+    sfx.setMusic(v);
+  };
+
+  const toggleRanges = () => {
+    setShowRanges((r) => !r);
+    sfx.play("click");
   };
 
   /* ---------- derived ---------- */
@@ -487,6 +623,119 @@ export default function Game() {
     </div>
   );
 
+  const settingsOverlay = (
+    <div className="overlay" onClick={() => setSettingsOpen(false)}>
+      <div className="settingsPanel" onClick={(e) => e.stopPropagation()}>
+        <div className="ovTitle" style={{ fontSize: 26, marginBottom: 14 }}>
+          SYSTEM CONFIG
+        </div>
+        <div className="settingsTabs">
+          <button
+            className={settingsTab === "sound" ? "on" : ""}
+            onClick={() => setSettingsTab("sound")}
+          >
+            SOUND
+          </button>
+          <button
+            className={settingsTab === "keys" ? "on" : ""}
+            onClick={() => setSettingsTab("keys")}
+          >
+            KEYBINDS
+          </button>
+        </div>
+
+        {settingsTab === "sound" && (
+          <div>
+            <div className="volRow">
+              <span>MASTER VOLUME</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(master * 100)}
+                onChange={(e) => setVolume(Number(e.target.value) / 100)}
+              />
+              <span className="val">{Math.round(master * 100)}%</span>
+            </div>
+            <div className="volRow">
+              <span>SFX VOLUME</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(sfxVol * 100)}
+                onChange={(e) => setSfxVolume(Number(e.target.value) / 100)}
+              />
+              <span className="val">{Math.round(sfxVol * 100)}%</span>
+            </div>
+            <div className="volRow">
+              <span>MUSIC VOLUME</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(musicVol * 100)}
+                onChange={(e) => setMusicVolume(Number(e.target.value) / 100)}
+              />
+              <span className="val">{Math.round(musicVol * 100)}%</span>
+            </div>
+            <div className="settingsHint">
+              MASTER CONTROLS EVERYTHING — SFX IS TURRETS / BUILDS / KILLS — MUSIC IS THE
+              NEON AMBIENT LOOP
+            </div>
+          </div>
+        )}
+
+        {settingsTab === "keys" && (
+          <div>
+            {ACTION_ORDER.map((a) => {
+              const conflicts =
+                binds[a] !== "" &&
+                ACTION_ORDER.some((b) => b !== a && binds[b] === binds[a]);
+              return (
+                <div className="bindRow" key={a}>
+                  <div className="act">
+                    {ACTION_LABELS[a]}
+                    {conflicts && <small>CONFLICT</small>}
+                  </div>
+                  <button
+                    className={`bindKey ${listening === a ? "listening" : ""} ${conflicts ? "conflict" : ""}`}
+                    onClick={() => setListening(a)}
+                  >
+                    {listening === a ? "PRESS A KEY..." : codeLabel(binds[a])}
+                  </button>
+                </div>
+              );
+            })}
+            <div className="settingsHint">
+              CLICK A KEY TO REBIND — PRESS THE NEW KEY — ESC CANCELS
+              <br />
+              STORED IN YOUR BROWSER. CONFLICTS ARE HIGHLIGHTED RED.
+            </div>
+            <div className="centerRow" style={{ marginTop: 12 }}>
+              <button
+                className="btn warn"
+                onClick={() => {
+                  setBinds({ ...DEFAULT_BINDS });
+                  saveBinds({ ...DEFAULT_BINDS });
+                  sfx.play("click");
+                }}
+              >
+                [ RESET TO DEFAULTS ]
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="centerRow" style={{ marginTop: 18 }}>
+          <button className="btn solid" onClick={() => setSettingsOpen(false)}>
+            [ CLOSE ]
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="shell">
       {/* ============ top bar ============ */}
@@ -554,6 +803,29 @@ export default function Game() {
             </button>
             <button className="btn mg" onClick={toggleMute}>
               {muted ? "SOUND OFF" : "SOUND ON"}
+            </button>
+            <button
+              className="btn"
+              style={
+                showRanges ? { background: "rgba(0,240,255,0.18)" } : undefined
+              }
+              onClick={toggleRanges}
+              title="Show range circles for all towers"
+            >
+              {showRanges ? "RANGES ON" : "RANGES OFF"}
+            </button>
+            <button
+              className="gearBtn"
+              onClick={() => {
+                sfx.init();
+                setSettingsOpen(true);
+              }}
+              title="Settings"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
             </button>
           </div>
         </div>
@@ -670,6 +942,7 @@ export default function Game() {
             {screen === "game" && snap?.status === "over" && gameOverOverlay}
             {screen === "game" && snap?.status === "victory" && victoryOverlay}
             {screen === "game" && pausedOverlay}
+            {settingsOpen && settingsOverlay}
           </div>
 
           {/* ============ underbar ============ */}

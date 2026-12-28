@@ -233,4 +233,5 @@ export interface HoverUi {
   buildSel: TowerKind | null;
   powerSel: PowerId | null;
   mouse: Vec | null;
+  showRanges: boolean;
 }
