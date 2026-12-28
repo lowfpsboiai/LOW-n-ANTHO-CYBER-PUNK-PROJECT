@@ -1159,6 +1159,13 @@ export default function Game() {
                 return (
                   <>
                     <b>{d.name}</b> — {d.desc}
+                    {d.powerDraw > 0 && k !== "reactor" && (
+                      <i style={{ color: "#ffe94a" }}>
+                        {" "}
+                        — must be wired: build within 130px of a Fusion Reactor
+                        or the HQ
+                      </i>
+                    )}
                   </>
                 );
               })()}
@@ -1186,6 +1193,11 @@ export default function Game() {
                   <span>
                     PWR <b>{snap.selected.powerDraw}</b>
                   </span>
+                  {snap.selected.powerDraw > 0 && !snap.selected.wired && (
+                    <span style={{ color: "#ff4a5e", fontWeight: 700 }}>
+                      ⚠ UNWIRED
+                    </span>
+                  )}
                   <span>
                     KILLS <b>{snap.selected.kills}</b>
                   </span>

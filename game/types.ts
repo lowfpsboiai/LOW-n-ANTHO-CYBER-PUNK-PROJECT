@@ -128,6 +128,7 @@ export interface Tower {
   targetMode: TargetMode;
   targetId: number; // enemy eid
   auraTick: number;
+  wireT: number; // >0 while tower is unwired (brown-out flicker timer)
 }
 
 export interface Projectile {
@@ -205,6 +206,7 @@ export interface Snapshot {
   reactors: number;
   kills: number;
   enemiesAlive: number;
+  unwiredCount: number;
   speed: number;
   paused: boolean;
   ocT: number;
@@ -224,6 +226,7 @@ export interface Snapshot {
     upgradeCost: number | null;
     sellValue: number;
     powerDraw: number;
+    wired: boolean;
   } | null;
   nextWave: { name: string; count: number; color: string; flying: boolean; boss: boolean }[];
 }

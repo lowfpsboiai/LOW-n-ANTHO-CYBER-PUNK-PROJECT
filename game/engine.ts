@@ -23,10 +23,12 @@ import {
   WAVES,
   cellCenter,
   cellKey,
+  BASE_CELL,
   genEndlessWave,
   upgradeCost,
   MOVE_FEE,
   REACTOR_LINK_BONUS,
+  POWER_WIRE_RANGE,
 } from "./data";
 
 import type {
@@ -121,6 +123,8 @@ export class GameEngine {
   powerCap = START_POWER;
   powerUsed = 0;
   reactorLinkCount = 0;
+  /** tower tid -> the tid of the reactor/HQ feeding it (for wire rendering) */
+  wireMap = new Map<number, number>();
   hp: number;
   hpMax: number;
 
@@ -148,6 +152,7 @@ export class GameEngine {
   /** ADMIN: when true, builds/upgrades are free */
   adminCredits = false;
   browned = false;
+  warnedUnwired = false;
 
   private eid = 1;
   private tid = 1;
@@ -224,6 +229,78 @@ export class GameEngine {
     if (!low && this.browned)
       this.logEvent("Grid stabilized — full fire rate restored", "good");
     this.browned = low;
+
+    const unwired = this.towers.filter(
+      (t) => t.def.powerDraw > 0 && t.def.id !== "reactor" && !this.wireMap.has(t.tid)
+    );
+    if (unwired.length > 0 && !this.warnedUnwired) {
+      this.warnedUnwired = true;
+      this.logEvent(
+        `${unwired.length} tower${unwired.length > 1 ? "s" : ""} UNWIRED — no power line, quarter fire rate`,
+        "warn"
+      );
+    }
+    if (unwired.length === 0) this.warnedUnwired = false;
+  }
+
+  /* ---- power wiring ---- */
+
+  /** tid for the HQ (virtual power source at BASE_CELL, never in this.towers) */
+  static HQ_TID = -1;
+
+  /** power sources: fusion reactors + the HQ itself */
+  powerSources(): Tower[] {
+    const rs = this.towers.filter((t) => t.def.id === "reactor");
+    const hqPos = cellCenter(...BASE_CELL);
+    return [
+      {
+        tid: GameEngine.HQ_TID,
+        def: TOWERS.reactor,
+        cell: { cx: BASE_CELL[0], cy: BASE_CELL[1] },
+        pos: hqPos,
+        level: 1,
+        dmg: 0,
+        rate: 0,
+        range: POWER_WIRE_RANGE,
+        cd: 0,
+        angle: -Math.PI / 2,
+        flashT: 0,
+        spent: 0,
+        kills: 0,
+        dealt: 0,
+        targetMode: "first",
+        targetId: 0,
+        auraTick: 0,
+        wireT: 0,
+      } as unknown as Tower,
+      ...rs,
+    ];
+  }
+
+  /** nearest power source within wire range for each powered tower */
+  private recomputeWires() {
+    this.wireMap.clear();
+    const sources = this.powerSources();
+    for (const t of this.towers) {
+      if (t.def.powerDraw <= 0 || t.def.id === "reactor") continue;
+      let best: Tower | null = null;
+      let bestD = Infinity;
+      for (const s of sources) {
+        if (s.tid === t.tid) continue;
+        const d = Math.hypot(t.pos.x - s.pos.x, t.pos.y - s.pos.y);
+        if (d <= POWER_WIRE_RANGE && d < bestD) {
+          best = s;
+          bestD = d;
+        }
+      }
+      if (best) this.wireMap.set(t.tid, best.tid);
+      else if (t.wireT === 0) t.wireT = 0.0001 + Math.random() * 0.6;
+    }
+  }
+
+  isWired(t: Tower): boolean {
+    if (t.def.powerDraw <= 0 || t.def.id === "reactor") return true;
+    return this.wireMap.has(t.tid);
   }
 
   private recalcBuffs() {
@@ -251,6 +328,23 @@ export class GameEngine {
     if (this.credits < cost) return { ok: false, msg: "Not enough credits" };
     if (def.powerDraw > 0 && this.powerCap - this.powerUsed < def.powerDraw)
       return { ok: false, msg: "Not enough power — build a reactor" };
+    // wire range check: powered towers must sit within wire range of a source (reactor or HQ)
+    if (def.powerDraw > 0 && def.id !== "reactor") {
+      const pos = cellCenter(cell.cx, cell.cy);
+      const hqPos = cellCenter(BASE_CELL[0], BASE_CELL[1]);
+      const inRange =
+        Math.hypot(pos.x - hqPos.x, pos.y - hqPos.y) <= POWER_WIRE_RANGE ||
+        this.towers.some(
+          (s) =>
+            s.def.id === "reactor" &&
+            Math.hypot(s.pos.x - pos.x, s.pos.y - pos.y) <= POWER_WIRE_RANGE
+        );
+      if (!inRange)
+        return {
+          ok: false,
+          msg: "Out of wire range — build within 130px of a reactor or the HQ",
+        };
+    }
 
     const t: Tower = {
       tid: this.tid++,
@@ -270,11 +364,13 @@ export class GameEngine {
       targetMode: "first",
       targetId: 0,
       auraTick: 0,
+      wireT: 0,
     };
     this.towers.push(t);
     this.occupied.set(cellKey(cell.cx, cell.cy), t.tid);
     this.credits -= cost;
     this.recomputePower();
+    this.recomputeWires();
     this.recalcBuffs();
     sfx.play("build");
     this.logEvent(`${def.name} deployed [-$${cost}]`, "info");
@@ -297,6 +393,7 @@ export class GameEngine {
       t.range *= UPG_RANGE;
       t.rate *= UPG_RATE;
     }
+    this.recomputeWires();
     this.recalcBuffs();
     sfx.play("upgrade");
     this.logEvent(`${t.def.name} upgraded to MK${t.level}`, "good");
@@ -312,6 +409,7 @@ export class GameEngine {
     this.towers = this.towers.filter((x) => x.tid !== t.tid);
     if (this.selectedTowerId === t.tid) this.selectedTowerId = null;
     this.recomputePower();
+    this.recomputeWires();
     this.recalcBuffs();
     sfx.play("sell");
     this.logEvent(`${t.def.name} scrapped [+$${refund}]`, "info");
@@ -354,6 +452,7 @@ export class GameEngine {
     this.occupied.set(cellKey(cell.cx, cell.cy), t.tid);
     this.credits -= fee;
     this.moveArmed = false;
+    this.recomputeWires();
     this.recalcBuffs();
     sfx.play("move");
     this.logEvent(`${t.def.name} relocated [-$${fee}]`, "info");
@@ -497,16 +596,16 @@ export class GameEngine {
       sfx.play("power");
       this.logEvent("OVERCHARGE — double fire rate 12s", "good");
     } else if (id === "supply") {
-      this.credits += 260;
+      this.credits += 40;
       this.texts.push({
         x: 480,
         y: 300,
-        text: "+$260",
+        text: "+$40",
         color: "#3aff8e",
         ttl: 1.4,
       });
       sfx.play("power");
-      this.logEvent("Supply drop received [+$260]", "good");
+      this.logEvent("Supply drop received [+$40]", "good");
     }
     return { ok: true, msg: "ok" };
   }
@@ -747,6 +846,7 @@ export class GameEngine {
     let r = t.rate / (1 + ((t as any).buffFrac || 0));
     if (this.ocT > 0) r *= 0.5;
     if (this.powerUsed > this.powerCap) r *= 2;
+    if (!this.isWired(t)) r *= 4; // unwired: quarter fire rate
     return r;
   }
 
@@ -1040,6 +1140,9 @@ export class GameEngine {
         ? { name: boss.def.name, hp: boss.hp + boss.shield, maxHp: boss.maxHp + boss.maxShield }
         : null,
       log: this.log.slice(-6),
+      unwiredCount: this.towers.filter(
+        (t) => t.def.powerDraw > 0 && t.def.id !== "reactor" && !this.wireMap.has(t.tid)
+      ).length,
       selected: sel
         ? {
             kind: sel.def.id,
@@ -1055,6 +1158,7 @@ export class GameEngine {
             upgradeCost: sel.level < MAX_LEVEL ? upgradeCost(sel.def) : null,
             sellValue: Math.floor(sel.spent * this.mods.refund),
             powerDraw: sel.def.powerDraw,
+            wired: this.isWired(sel),
           }
         : null,
       nextWave,
