@@ -24,6 +24,7 @@ import {
   cellCenter,
   cellKey,
   genEndlessWave,
+  genHordeWave,
   upgradeCost,
   MOVE_FEE,
   REACTOR_LINK_BONUS,
@@ -53,6 +54,14 @@ export const FLY_PATH = [
   { x: -30, y: BASE_POS.y },
   { x: BASE_POS.x, y: BASE_POS.y },
 ];
+
+/** recompute derived path geometry after GRIDFORGE swaps the map */
+export function rebuildPathGeometry() {
+  PATH_PX.length = 0;
+  PATH_PX.push(...PATH.map(([c, r]) => cellCenter(c, r)));
+  FLY_PATH[0] = { x: -30, y: BASE_POS.y };
+  FLY_PATH[1] = { x: BASE_POS.x, y: BASE_POS.y };
+}
 
 /* nearest point on the ground path, used to aim flame vents */
 function closestPathPoint(x: number, y: number) {
@@ -395,9 +404,18 @@ export class GameEngine {
 
   /* ============ waves ============ */
 
+  /** HORDE PROTOCOL flag — set by UI before construction */
+  static hordeMode = false;
+
   waveDef(w: number): WaveGroup[] {
+    if (GameEngine.hordeMode) return genHordeWave(w);
     if (w <= WAVES.length) return WAVES[w - 1];
     return genEndlessWave(w);
+  }
+
+  /** horde runs endless; classic stops at 20 with victory */
+  get isEndlessRun(): boolean {
+    return GameEngine.hordeMode || this.endless;
   }
 
   hpMultFor(w: number) {
@@ -676,7 +694,7 @@ export class GameEngine {
         if (this.cp < CP_MAX) this.cp++;
         this.logEvent(`Wave ${this.waveNum} cleared [+$${bonus}]`, "good");
         sfx.play("clear");
-        if (this.waveNum >= WAVES.length && !this.endless) {
+        if (this.waveNum >= WAVES.length && !this.endless && !GameEngine.hordeMode) {
           this.status = "victory";
           sfx.play("win");
         } else {

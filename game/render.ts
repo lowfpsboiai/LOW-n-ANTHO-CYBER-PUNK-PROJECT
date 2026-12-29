@@ -1,6 +1,6 @@
 /* NEON GRID — canvas renderer */
 
-import { CELL, COLS, H, PATH_CELLS, ROWS, W, TOWERS } from "./data";
+import { CELL, COLS, H, PATH_CELLS, ROWS, W, TOWERS, BUILD_PADS } from "./data";
 import { BASE_POS, FLY_PATH, PATH_PX } from "./engine";
 import { GameEngine } from "./engine";
 import type { HoverUi } from "./types";
@@ -99,6 +99,22 @@ export function drawScene(
   for (const k of PATH_CELLS) {
     const [cx, cy] = k.split(",").map(Number);
     ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
+  }
+  /* GRIDFORGE build pads — obvious build zones along the road */
+  if (BUILD_PADS.size > 0) {
+    ctx.save();
+    for (const k of BUILD_PADS) {
+      const [cx, cy] = k.split(",").map(Number);
+      if (PATH_CELLS.has(k)) continue;
+      const x = cx * CELL;
+      const y = cy * CELL;
+      ctx.fillStyle = "rgba(58,255,142,0.05)";
+      ctx.fillRect(x, y, CELL, CELL);
+      ctx.strokeStyle = "rgba(58,255,142,0.16)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 4.5, y + 4.5, CELL - 9, CELL - 9);
+    }
+    ctx.restore();
   }
   /* road edge glow */
   ctx.save();

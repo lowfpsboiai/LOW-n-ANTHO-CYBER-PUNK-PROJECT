@@ -19,7 +19,7 @@ export const W = COLS * CELL; // 1000
 export const H = ROWS * CELL; // 640
 
 /** ground path waypoints in cell coords (col, row) — starts off-screen left */
-export const PATH: [number, number][] = [
+export const CLASSIC_PATH: [number, number][] = [
   [-1, 8],
   [4, 8],
   [4, 3],
@@ -30,6 +30,9 @@ export const PATH: [number, number][] = [
   [23, 8],
 ];
 
+/** live path (swapped by GRIDFORGE) */
+export const PATH: [number, number][] = [...CLASSIC_PATH];
+
 export const BASE_CELL: [number, number] = [23, 8]; // HQ center
 export const BASE_CELLS: Set<string> = new Set(
   [] as string[]
@@ -39,23 +42,10 @@ export function cellKey(cx: number, cy: number) {
   return cx + "," + cy;
 }
 
-/** cells covered by the road (unbuildable) */
+/** cells covered by the road (unbuildable) — contents swapped by GRIDFORGE */
 export const PATH_CELLS: Set<string> = (() => {
   const s = new Set<string>();
-  for (let i = 0; i < PATH.length - 1; i++) {
-    const [x1, y1] = PATH[i];
-    const [x2, y2] = PATH[i + 1];
-    const dx = Math.sign(x2 - x1);
-    const dy = Math.sign(y2 - y1);
-    let x = x1;
-    let y = y1;
-    s.add(cellKey(x, y));
-    while (x !== x2 || y !== y2) {
-      x += dx;
-      y += dy;
-      s.add(cellKey(x, y));
-    }
-  }
+  for (const [x, y] of PATH) s.add(cellKey(x, y));
   return s;
 })();
 
@@ -74,6 +64,42 @@ export function isBuildable(cx: number, cy: number) {
   const k = cellKey(cx, cy);
   if (PATH_CELLS.has(k) || BASE_CELLS.has(k)) return false;
   return true;
+}
+
+/* ---- GRIDFORGE: runtime map swap ----
+ * PATH/PATH_CELLS/BASE_CELLS are consumed by reference everywhere
+ * (engine, renderer, UI), so the forge swaps their CONTENTS in place.
+ */
+
+/** build pads for the current map (cosmetic highlight + forge validation) */
+export const BUILD_PADS: Set<string> = new Set();
+
+/** current map display name ("" for the classic map) */
+export let MAP_NAME = "";
+
+export function setForgeMap(
+  path: [number, number][],
+  pathCells: Set<string>,
+  buildPads: Set<string>,
+  name: string
+) {
+  PATH.length = 0;
+  PATH.push(...path);
+  PATH_CELLS.clear();
+  for (const k of pathCells) PATH_CELLS.add(k);
+  BUILD_PADS.clear();
+  for (const k of buildPads) BUILD_PADS.add(k);
+  MAP_NAME = name;
+}
+
+/** restore the classic map */
+export function resetForgeMap() {
+  PATH.length = 0;
+  PATH.push(...CLASSIC_PATH);
+  PATH_CELLS.clear();
+  for (const [x, y] of PATH) PATH_CELLS.add(cellKey(x, y));
+  BUILD_PADS.clear();
+  MAP_NAME = "";
 }
 
 /* ---- towers ---- */
@@ -437,6 +463,27 @@ export function genEndlessWave(w: number): WaveGroup[] {
   ];
   if (n % 5 === 0 || n === 1)
     groups.push({ kind: n % 10 === 0 ? "overlord" : "titan", count: 1 + Math.floor(n / 6), gap: 6 });
+  return groups;
+}
+
+/* ---- HORDE PROTOCOL (GRIDFORGE mode): SWOP-style mass waves ----
+ * "orc fluid" philosophy: enormous counts, tiny gaps, endless pressure.
+ * Counts scale so the field is ALWAYS full — the road is a river of hostiles.
+ */
+
+export function genHordeWave(w: number): WaveGroup[] {
+  const n = w - 1;
+  const groups: WaveGroup[] = [
+    { kind: "runner", count: 24 + n * 6, gap: 0.12 },
+    { kind: "grunt", count: 16 + n * 4, gap: 0.2 },
+  ];
+  if (w >= 3) groups.push({ kind: "phantom", count: 8 + n * 3, gap: 0.3 });
+  if (w >= 5) groups.push({ kind: "drone", count: 10 + n * 3, gap: 0.25 });
+  if (w >= 7) groups.push({ kind: "mech", count: 4 + n * 2, gap: 0.8 });
+  if (w % 5 === 0)
+    groups.push({ kind: "titan", count: 1 + Math.floor(w / 8), gap: 5 });
+  if (w % 10 === 0)
+    groups.push({ kind: "overlord", count: 1, gap: 8 });
   return groups;
 }
 
