@@ -29,6 +29,7 @@ import {
   upgradeCost,
   MOVE_FEE,
   REACTOR_LINK_BONUS,
+  WALK_CELLS,
 } from "./data";
 
 import type {
@@ -63,6 +64,7 @@ export function rebuildPathGeometry() {
   PATH_PX.push(...PATH.map(([c, r]) => cellCenter(c, r)));
   FLY_PATH[0] = { x: -30, y: BASE_POS.y };
   FLY_PATH[1] = { x: BASE_POS.x, y: BASE_POS.y };
+  rebuildFlowField();
 }
 
 /* ---- SWOP FLOOD movement (mapTier >= 2) ----
@@ -96,6 +98,88 @@ export function makeFloodState(r = Math.random): FloodState {
     wobFreq: 0.6 + r() * 1.4,
     wobPhase: r() * Math.PI * 2,
   };
+}
+
+/* ---------- walk-land flow field ----------
+ * BFS from the HQ across WALK_CELLS (4-directional). For any dark cell,
+ * flowDir[c] stores the normalized direction toward the HQ along walk land.
+ * Mobs steer along this field, so they can NEVER leave the dark land —
+ * raised plots and unpainted ground act like walls.
+ */
+let flowField = new Map<string, { x: number; y: number }>();
+
+export function rebuildFlowField() {
+  flowField = new Map();
+  if (WALK_CELLS.size === 0) return;
+  /* seed BFS from walk land closest to the HQ: the HQ cell itself if painted,
+     otherwise every walk cell within 2 cells of it (painted maps rarely paint
+     under the HQ), otherwise the easternmost walk cells as a last resort */
+  const dist = new Map<string, number>();
+  const queue: [number, number][] = [];
+  if (WALK_CELLS.has("23,8")) {
+    dist.set("23,8", 0);
+    queue.push([23, 8]);
+  } else {
+    let bestX = -1;
+    for (const k of WALK_CELLS) {
+      const [x, y] = k.split(",").map(Number);
+      if (Math.abs(x - 23) <= 2 && Math.abs(y - 8) <= 2) {
+        dist.set(k, 0);
+        queue.push([x, y]);
+      }
+      if (x > bestX) bestX = x;
+    }
+    if (queue.length === 0 && bestX >= 0) {
+      for (const k of WALK_CELLS) {
+        const [x, y] = k.split(",").map(Number);
+        if (x === bestX) {
+          dist.set(k, 0);
+          queue.push([x, y]);
+        }
+      }
+    }
+  }
+  while (queue.length) {
+    const [x, y] = queue.shift()!;
+    const d = dist.get(`${x},${y}`)!;
+    for (const [nx, ny] of [
+      [x + 1, y],
+      [x - 1, y],
+      [x, y + 1],
+      [x, y - 1],
+    ]) {
+      const k = `${nx},${ny}`;
+      if (!WALK_CELLS.has(k) || dist.has(k)) continue;
+      dist.set(k, d + 1);
+      queue.push([nx, ny]);
+    }
+  }
+  /* direction at each cell = toward the neighbour with the smallest dist */
+  for (const [k, d] of dist) {
+    const [x, y] = k.split(",").map(Number);
+    let bx = 0;
+    let by = 0;
+    for (const [nx, ny] of [
+      [x + 1, y],
+      [x - 1, y],
+      [x, y + 1],
+      [x, y - 1],
+    ]) {
+      const nd = dist.get(`${nx},${ny}`);
+      if (nd !== undefined && nd < d) {
+        bx += nx - x;
+        by += ny - y;
+      }
+    }
+    const l = Math.hypot(bx, by) || 1;
+    flowField.set(k, { x: bx / l, y: by / l });
+  }
+}
+
+/** look up the walk-land flow direction at a pixel position (null = off walk land) */
+export function flowAt(x: number, y: number): { x: number; y: number } | null {
+  const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+  return flowField.get(k) ?? null;
 }
 
 /* nearest point on the ground path, used to aim flame vents */
@@ -515,10 +599,10 @@ export class GameEngine {
       shieldTimer: 0,
       pos: (() => {
         const g = GATES[Math.floor(Math.random() * GATES.length)];
-        const jitter = GATES.length > 1 ? 30 : 15;
+        /* jitter small enough to stay inside the gate's walk cell (CELL=40) */
         return {
           x: g.x + (Math.random() * 10 - 5),
-          y: g.y + (Math.random() * (jitter * 2) - jitter),
+          y: g.y + (Math.random() * 10 - 5),
         };
       })(),
       wpIdx: 0,
@@ -786,28 +870,48 @@ export class GameEngine {
       if (e.stunT <= 0) {
         const speed = e.def.speed * (e.slowT > 0 ? 0.55 : 1);
         if (!e.flying && MOVE_MODE === "flood" && e.flood) {
-          /* SWOP flood: steer freely toward personal goal near the HQ */
-          const gx = BASE_POS.x + e.flood.goalOff.x;
-          const gy = BASE_POS.y + e.flood.goalOff.y;
-          let dx = gx - e.pos.x;
-          let dy = gy - e.pos.y;
-          const d = Math.hypot(dx, dy) || 1;
-          dx /= d;
-          dy /= d;
-          // lateral wobble so the mass flows instead of beelining
-          const wob = Math.sin(this.time * e.flood.wobFreq + e.flood.wobPhase) * e.flood.wobAmp;
-          const wx = -dy * wob;
-          const wy = dx * wob;
-          let vx = (dx + (wx / Math.max(d, 1)) * 0.6);
-          let vy = (dy + (wy / Math.max(d, 1)) * 0.6);
-          const vl = Math.hypot(vx, vy) || 1;
-          vx /= vl;
-          vy /= vl;
-          e.pos.x += vx * speed * dt;
-          e.pos.y += vy * speed * dt;
+          /* SWOP flood: steer along the walk-land flow field — mobs are
+             physically confined to the dark painted land; plots/ground = walls */
+          let vx: number;
+          let vy: number;
+          const flow = flowAt(e.pos.x, e.pos.y);
+          if (flow) {
+            vx = flow.x;
+            vy = flow.y;
+          } else {
+            /* off the walk land (edge jitter): push back toward walk ground */
+            const gx = BASE_POS.x;
+            const gy = BASE_POS.y;
+            const dx = gx - e.pos.x;
+            const dy = gy - e.pos.y;
+            const d = Math.hypot(dx, dy) || 1;
+            vx = dx / d;
+            vy = dy / d;
+          }
+          // lateral wobble so the mass flows instead of single-file
+          const wob =
+            Math.sin(this.time * e.flood.wobFreq + e.flood.wobPhase) *
+            e.flood.wobAmp;
+          const wx = -vy * wob;
+          const wy = vx * wob;
+          let mvx = vx + (wx / 40) * 0.6;
+          let mvy = vy + (wy / 40) * 0.6;
+          const ml = Math.hypot(mvx, mvy) || 1;
+          mvx /= ml;
+          mvy /= ml;
+          /* proposed step — cancel the component that would leave walk land */
+          const nx = e.pos.x + mvx * speed * dt;
+          const ny = e.pos.y + mvy * speed * dt;
+          const onWalkX = flowAt(nx, e.pos.y) !== null;
+          const onWalkY = flowAt(e.pos.x, ny) !== null;
+          if (onWalkX) e.pos.x = nx;
+          if (onWalkY) e.pos.y = ny;
           e.dist += speed * dt;
-          e.angle = Math.atan2(vy, vx);
-          if (d < 30) this.leakEnemy(e);
+          e.angle = Math.atan2(mvy, mvx);
+          const dHQ = Math.hypot(BASE_POS.x - e.pos.x, BASE_POS.y - e.pos.y);
+          /* leak when reaching the HQ — or when the walk land ends shy of it
+             (painted maps don't paint under the HQ footprint) */
+          if (dHQ < 95) this.leakEnemy(e);
         } else {
           const wps = e.flying ? FLY_PATH : PATH_PX;
           let remaining = speed * dt;
