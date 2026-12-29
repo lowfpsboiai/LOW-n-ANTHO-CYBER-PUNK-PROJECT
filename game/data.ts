@@ -13,17 +13,17 @@ import type {
 /* ---- map ---- */
 
 export const CELL = 40;
-export const COLS = 32;
-export const ROWS = 20;
-export const W = COLS * CELL; // 1280
-export const H = ROWS * CELL; // 800
+export const COLS = 40;
+export const ROWS = 24;
+export const W = COLS * CELL; // 1600
+export const H = ROWS * CELL; // 960
 
 /** row of the HQ and of the fixed final approach */
-export const HQ_ROW = Math.floor(ROWS / 2); // 10
+export const HQ_ROW = Math.floor(ROWS / 2); // 12
 /** rightmost 7 columns are the HQ-side red zone: random routing never enters it.
  *  The only road inside that zone is the fixed final approach along HQ_ROW. */
-export const HQ_ZONE_MIN_COL = COLS - 7; // 25
-export const RANDOM_MAX_COL = HQ_ZONE_MIN_COL - 1; // 24
+export const HQ_ZONE_MIN_COL = COLS - 7; // 33
+export const RANDOM_MAX_COL = HQ_ZONE_MIN_COL - 1; // 32
 
 export const BASE_CELL: [number, number] = [COLS - 2, HQ_ROW]; // HQ center
 export const BASE_CELLS: Set<string> = new Set(
@@ -98,12 +98,12 @@ export function generatePath(): [number, number][] {
 
     // random self-avoiding walk: alternate horizontal and vertical runs,
     // each with random direction (including westward backtracks) and length
-    const segments = randInt(4, 9);
+    const segments = randInt(4, 10);
     let horizontalNext = side !== "left"; // west entry came in horizontally, top/bottom vertically
     for (let s = 0; s < segments; s++) {
       if (horizontalNext) {
         const dir = Math.random() < 0.62 ? 1 : -1; // mostly east, sometimes double back west
-        const len = randInt(1, 7);
+        const len = randInt(1, Math.max(7, Math.floor(RANDOM_MAX_COL / 4)));
         let nx = clamp(curX + dir * len, 0, RANDOM_MAX_COL);
         if (nx === curX) {
           // pinned against the west edge: run the other way

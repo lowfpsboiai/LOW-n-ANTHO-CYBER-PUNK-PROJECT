@@ -17,7 +17,8 @@ All notable changes to this project are documented in this file.
 - Sound effects and ambient music via the Web Audio API
 - HUD chips, range toggle, hover tooltips and wave preview UI
 - Randomized enemy path for each new game: a fresh route to the HQ is generated every run, entering from the west, top or bottom border, with the random portion kept outside the right-side HQ zone and a fixed final approach along the HQ's row into the base
-- Larger 32 × 20 cell map (1280 × 800 px canvas, up from 25 × 16 / 1000 × 640), with the HQ footprint, final approach and red zone derived from the map size
+- Larger map: initially 32 × 20 cells (1280 × 800 px) and then 40 × 24 cells (1600 × 960 px canvas, up from the original 25 × 16 / 1000 × 640), with the HQ footprint, final approach and red zone derived from the map size
+- Dev-only dashed red outline marking the HQ red zone (toggle `DEV_SHOW_RED_ZONE` in `game/render.ts`)
 - Freer path randomization: the random zone is now a self-avoiding walk with alternating horizontal/vertical runs of random length and direction, including westward double-backs, staircase jogs and a randomly chosen corner order when joining the final HQ approach
 
 ### Changed
