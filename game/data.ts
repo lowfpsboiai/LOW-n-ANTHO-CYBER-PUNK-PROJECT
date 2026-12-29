@@ -70,10 +70,27 @@ export function generatePath(): [number, number][] {
   const minRow = 1;
   const maxRow = ROWS - 2;
 
-  for (let attempt = 0; attempt < 80; attempt++) {
-    let curY = randInt(minRow, maxRow);
-    let curX = randInt(1, 3);
-    const pts: [number, number][] = [[-1, curY], [curX, curY]];
+  for (let attempt = 0; attempt < 120; attempt++) {
+    // choose which border the route enters from: west, north or south
+    const roll = Math.random();
+    const side: "left" | "top" | "bottom" = roll < 0.4 ? "left" : roll < 0.7 ? "top" : "bottom";
+
+    let curX: number;
+    let curY: number;
+    const pts: [number, number][] = [];
+
+    if (side === "left") {
+      curY = randInt(minRow, maxRow);
+      curX = randInt(1, 3);
+      pts.push([-1, curY], [curX, curY]);
+    } else {
+      // enter from the top (row -1) or bottom (row ROWS) border at a random column,
+      // travel inward to a random row, then keep heading east through the random zone
+      curX = randInt(1, 9);
+      curY = randInt(minRow, maxRow);
+      const entryY = side === "top" ? -1 : ROWS;
+      pts.push([curX, entryY], [curX, curY]);
+    }
 
     // random number of vertical detours for this route
     const maxTurns = randInt(3, 6);

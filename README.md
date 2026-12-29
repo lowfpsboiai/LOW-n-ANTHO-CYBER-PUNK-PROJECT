@@ -8,13 +8,13 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full history of changes.
 
 ### Latest
 
-- **The purple enemy path is now randomized every new game.** A fresh route is generated from the west gate to the final HQ approach; the random portion never enters the right-side HQ zone (columns 18–24), where only the fixed row-8 approach is used.
+- **The purple enemy path is now randomized every new game.** A fresh route is generated from a random border — west (left), north (top) or south (bottom) — to the final HQ approach; the random portion never enters the right-side HQ zone (columns 18–24), where only the fixed row-8 approach is used.
 - **Flame vents now aim at the nearest point on the purple enemy path** instead of pointing to the right by default.
 
 ## Features
 
 - Cyberpunk neon aesthetic rendered on HTML5 Canvas
-- Randomized enemy path each new game (random portion stays outside the HQ red zone)
+- Randomized enemy path each new game, entering from the west, top or bottom border (random portion stays outside the HQ red zone)
 - 8 tower types: Sentry, Laser, Railgun, Missile, EMP, Flame Vent, Reactor, Command Uplink
 - Power grid management: reactors generate power, armed towers drain it
 - 20 hand-crafted waves, two bosses, and an endless overtime mode

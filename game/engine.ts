@@ -458,6 +458,11 @@ export class GameEngine {
     const def = ENEMIES[kind];
     const hp = Math.round(def.hp * this.hpMultFor(this.waveNum));
     const start = this.pathPx[0];
+    // spread the spawn offset perpendicular to the entry direction
+    // (vertical jitter for a west entry, horizontal jitter for top/bottom entries)
+    const p1 = this.pathPx[1] ?? start;
+    const verticalEntry = p1.x === start.x;
+    const jitter = Math.random() * 30 - 15;
     const e: Enemy = {
       eid: this.eid++,
       def,
@@ -466,7 +471,10 @@ export class GameEngine {
       shield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       maxShield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       shieldTimer: 0,
-      pos: { x: start.x, y: start.y + (Math.random() * 30 - 15) },
+      pos: {
+        x: start.x + (verticalEntry ? jitter : 0),
+        y: start.y + (verticalEntry ? 0 : jitter),
+      },
       wpIdx: 0,
       flying: def.flying,
       dist: 0,

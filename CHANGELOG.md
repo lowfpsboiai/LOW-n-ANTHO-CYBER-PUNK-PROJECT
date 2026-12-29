@@ -16,7 +16,7 @@ All notable changes to this project are documented in this file.
 - Admin panel with an infinite-credits toggle
 - Sound effects and ambient music via the Web Audio API
 - HUD chips, range toggle, hover tooltips and wave preview UI
-- Randomized enemy path for each new game: a fresh west-to-HQ route is generated every run, with the random portion confined to columns 0–17 and a fixed final approach along row 8 into the HQ
+- Randomized enemy path for each new game: a fresh route to the HQ is generated every run, entering from the west, top or bottom border, with the random portion confined to columns 0–17 and a fixed final approach along row 8 into the HQ
 
 ### Changed
 
