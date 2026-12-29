@@ -16,7 +16,8 @@ All notable changes to this project are documented in this file.
 - Admin panel with an infinite-credits toggle
 - Sound effects and ambient music via the Web Audio API
 - HUD chips, range toggle, hover tooltips and wave preview UI
-- Randomized enemy path for each new game: a fresh route to the HQ is generated every run, entering from the west, top or bottom border, with the random portion confined to columns 0–17 and a fixed final approach along row 8 into the HQ
+- Randomized enemy path for each new game: a fresh route to the HQ is generated every run, entering from the west, top or bottom border, with the random portion kept outside the right-side HQ zone and a fixed final approach along the HQ's row into the base
+- Larger 32 × 20 cell map (1280 × 800 px canvas, up from 25 × 16 / 1000 × 640), with the HQ footprint, final approach and red zone derived from the map size
 
 ### Changed
 

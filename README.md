@@ -1,6 +1,6 @@
 # NEON GRID — Cyberpunk Tower Defense
 
-A browser-based tower defense game built with **Next.js** and **React**. Hostiles stream from the west gate toward your HQ — build towers, manage power and credits, and survive 20 waves plus endless overtime.
+A browser-based tower defense game built with **Next.js** and **React**. Hostiles breach the grid's outer edge — west, north or south — and stream toward your HQ — build towers, manage power and credits, and survive 20 waves plus endless overtime.
 
 ## Changelog
 
@@ -8,7 +8,8 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full history of changes.
 
 ### Latest
 
-- **The purple enemy path is now randomized every new game.** A fresh route is generated from a random border — west (left), north (top) or south (bottom) — to the final HQ approach; the random portion never enters the right-side HQ zone (columns 18–24), where only the fixed row-8 approach is used.
+- **The purple enemy path is now randomized every new game.** A fresh route is generated from a random border — west (left), north (top) or south (bottom) — to the final HQ approach; the random portion never enters the right-side HQ zone (the rightmost 7 columns), where only the fixed final approach along the HQ's row is used.
+- **The map is now 32 × 20 cells (1280 × 800 px)** — more room to build, with the HQ zone shifted to the new right edge.
 - **Flame vents now aim at the nearest point on the purple enemy path** instead of pointing to the right by default.
 
 ## Features

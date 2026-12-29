@@ -13,12 +13,19 @@ import type {
 /* ---- map ---- */
 
 export const CELL = 40;
-export const COLS = 25;
-export const ROWS = 16;
-export const W = COLS * CELL; // 1000
-export const H = ROWS * CELL; // 640
+export const COLS = 32;
+export const ROWS = 20;
+export const W = COLS * CELL; // 1280
+export const H = ROWS * CELL; // 800
 
-export const BASE_CELL: [number, number] = [23, 8]; // HQ center
+/** row of the HQ and of the fixed final approach */
+export const HQ_ROW = Math.floor(ROWS / 2); // 10
+/** rightmost 7 columns are the HQ-side red zone: random routing never enters it.
+ *  The only road inside that zone is the fixed final approach along HQ_ROW. */
+export const HQ_ZONE_MIN_COL = COLS - 7; // 25
+export const RANDOM_MAX_COL = HQ_ZONE_MIN_COL - 1; // 24
+
+export const BASE_CELL: [number, number] = [COLS - 2, HQ_ROW]; // HQ center
 export const BASE_CELLS: Set<string> = new Set(
   [] as string[]
 );
@@ -29,8 +36,8 @@ export function cellKey(cx: number, cy: number) {
 
 /** HQ footprint (unbuildable) */
 (() => {
-  for (let c = 22; c <= 24; c++)
-    for (let r = 7; r <= 9; r++) BASE_CELLS.add(cellKey(c, r));
+  for (let c = COLS - 3; c <= COLS - 1; c++)
+    for (let r = HQ_ROW - 1; r <= HQ_ROW + 1; r++) BASE_CELLS.add(cellKey(c, r));
 })();
 
 export function cellCenter(cx: number, cy: number) {
@@ -57,12 +64,6 @@ export function pathCells(path: [number, number][]) {
   return s;
 }
 
-/** columns 18..24 are the HQ-side red zone: random routing never enters it.
- *  The only road inside that zone is the fixed final approach along row 8. */
-export const HQ_ZONE_MIN_COL = 18;
-export const RANDOM_MAX_COL = HQ_ZONE_MIN_COL - 1; // 17
-export const HQ_ROW = 8;
-
 /** generate a randomized ground path for a new game */
 export function generatePath(): [number, number][] {
   const randInt = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
@@ -86,19 +87,19 @@ export function generatePath(): [number, number][] {
     } else {
       // enter from the top (row -1) or bottom (row ROWS) border at a random column,
       // travel inward to a random row, then keep heading east through the random zone
-      curX = randInt(1, 9);
+      curX = randInt(1, Math.max(1, Math.floor(RANDOM_MAX_COL * 0.55)));
       curY = randInt(minRow, maxRow);
       const entryY = side === "top" ? -1 : ROWS;
       pts.push([curX, entryY], [curX, curY]);
     }
 
     // random number of vertical detours for this route
-    const maxTurns = randInt(3, 6);
+    const maxTurns = randInt(3, 7);
     const minTurns = 2;
     let turns = 0;
 
     // walk east, placing vertical segments at random columns
-    let nextCol = curX + randInt(1, 4);
+    let nextCol = curX + randInt(1, 5);
     while (nextCol <= RANDOM_MAX_COL - 1 && turns < maxTurns) {
       curX = nextCol;
       pts.push([curX, curY]);
@@ -107,7 +108,7 @@ export function generatePath(): [number, number][] {
       let ny = curY;
       for (let tries = 0; tries < 20; tries++) {
         const dir = Math.random() < 0.5 ? -1 : 1;
-        const dist = randInt(2, 8);
+        const dist = randInt(2, Math.max(4, Math.floor(ROWS / 2)));
         ny = clamp(curY + dir * dist, minRow, maxRow);
         if (Math.abs(ny - curY) >= 2) break;
       }
@@ -117,7 +118,7 @@ export function generatePath(): [number, number][] {
       pts.push([curX, ny]);
       curY = ny;
       turns++;
-      nextCol = curX + randInt(1, 4);
+      nextCol = curX + randInt(1, 5);
     }
 
     if (turns < minTurns) continue;
@@ -134,7 +135,7 @@ export function generatePath(): [number, number][] {
 
     // fixed final approach through the red zone to HQ
     pts.push([HQ_ZONE_MIN_COL, HQ_ROW]);
-    pts.push([23, HQ_ROW]);
+    pts.push([BASE_CELL[0], HQ_ROW]);
 
     // clean duplicate consecutive waypoints
     const cleaned: [number, number][] = [];
@@ -176,47 +177,48 @@ export function generatePath(): [number, number][] {
     const cellSet = pathCells(cleaned);
     for (const k of cellSet) {
       const [cx, cy] = k.split(",").map(Number);
-      // random portion must stay out of the red zone (cols 18..24)
-      if (cx >= HQ_ZONE_MIN_COL && !(cx <= 21 && cy === HQ_ROW) && k !== "22,8" && k !== "23,8") {
+      // random portion must stay out of the red zone: the only allowed cells there
+      // are the fixed final approach along HQ_ROW up to the HQ
+      if (cx >= HQ_ZONE_MIN_COL && !(cy === HQ_ROW && cx <= BASE_CELL[0])) {
         bad = true;
         break;
       }
-      // base footprint: only the fixed approach cells are allowed
-      if (BASE_CELLS.has(k) && k !== "23,8" && k !== "22,8") {
+      // base footprint: only the fixed approach cells along HQ_ROW are allowed
+      if (BASE_CELLS.has(k) && !(cy === HQ_ROW && cx <= BASE_CELL[0])) {
         bad = true;
         break;
       }
     }
     if (bad) continue;
-    if (cellSet.size < 35 || cellSet.size > 110) continue;
+    if (cellSet.size < 35 || cellSet.size > 175) continue;
     return cleaned;
   }
 
   // Fallback: safe route with the same fixed approach
   return [
-    [-1, 8],
-    [4, 8],
-    [4, 3],
-    [11, 3],
-    [11, 12],
-    [17, 12],
-    [17, 8],
-    [18, 8],
-    [23, 8],
+    [-1, HQ_ROW],
+    [5, HQ_ROW],
+    [5, 4],
+    [12, 4],
+    [12, ROWS - 4],
+    [RANDOM_MAX_COL, ROWS - 4],
+    [RANDOM_MAX_COL, HQ_ROW],
+    [HQ_ZONE_MIN_COL, HQ_ROW],
+    [BASE_CELL[0], HQ_ROW],
   ];
 }
 
 /** default path (used for menu preview / fallback) */
 export const DEFAULT_PATH: [number, number][] = [
-  [-1, 8],
-  [4, 8],
-  [4, 3],
-  [11, 3],
-  [11, 12],
-  [17, 12],
-  [17, 8],
-  [18, 8],
-  [23, 8],
+  [-1, HQ_ROW],
+  [5, HQ_ROW],
+  [5, 4],
+  [12, 4],
+  [12, ROWS - 4],
+  [RANDOM_MAX_COL, ROWS - 4],
+  [RANDOM_MAX_COL, HQ_ROW],
+  [HQ_ZONE_MIN_COL, HQ_ROW],
+  [BASE_CELL[0], HQ_ROW],
 ];
 
 export const DEFAULT_PATH_CELLS: Set<string> = pathCells(DEFAULT_PATH);

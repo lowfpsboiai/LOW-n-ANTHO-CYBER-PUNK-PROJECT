@@ -1,6 +1,7 @@
 /* NEON GRID — game engine (pure logic, no DOM) */
 
 import {
+  BASE_CELL,
   BASE_HP,
   CELL,
   CP_INTERVAL,
@@ -49,7 +50,7 @@ import type {
 } from "./types";
 import { sfx } from "./sound";
 
-export const BASE_POS = cellCenter(23, 8);
+export const BASE_POS = cellCenter(BASE_CELL[0], BASE_CELL[1]);
 export const FLY_PATH = [
   { x: -30, y: BASE_POS.y },
   { x: BASE_POS.x, y: BASE_POS.y },

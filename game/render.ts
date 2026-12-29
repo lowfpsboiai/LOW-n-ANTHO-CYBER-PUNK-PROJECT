@@ -1,6 +1,17 @@
 /* NEON GRID — canvas renderer */
 
-import { CELL, COLS, H, ROWS, W, TOWERS, DEFAULT_PATH_CELLS, isBuildable } from "./data";
+import {
+  CELL,
+  COLS,
+  H,
+  ROWS,
+  W,
+  TOWERS,
+  DEFAULT_PATH,
+  DEFAULT_PATH_CELLS,
+  cellCenter,
+  isBuildable,
+} from "./data";
 import { BASE_POS, FLY_PATH, type GameEngine } from "./engine";
 import type { HoverUi } from "./types";
 
@@ -69,16 +80,7 @@ export function drawScene(
     ctx.stroke();
   }
 
-  const pathPx = eng ? eng.pathPx : [
-    { x: -20, y: 340 },
-    { x: 180, y: 340 },
-    { x: 180, y: 140 },
-    { x: 460, y: 140 },
-    { x: 460, y: 500 },
-    { x: 740, y: 500 },
-    { x: 740, y: 340 },
-    { x: 940, y: 340 },
-  ];
+  const pathPx = eng ? eng.pathPx : DEFAULT_PATH.map(([c, r]) => cellCenter(c, r));
   const pathCellSet = eng ? eng.pathCellSet : DEFAULT_PATH_CELLS;
 
   /* ambient city blocks */
