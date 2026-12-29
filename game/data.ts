@@ -65,80 +65,171 @@ export function pathCells(path: [number, number][]) {
 }
 
 /** generate a randomized ground path for a new game.
- *  The route enters from a random border (west, north or south), wanders the
- *  random zone (columns 0..RANDOM_MAX_COL) with alternating horizontal and
- *  vertical runs of random direction and length — westward backtracks and
- *  staircase jogs included — then joins the fixed final approach to the HQ. */
+ *  The route enters from a random border (west, north or south) and then does
+ *  a jittery self-avoiding walk through the random zone (columns 0..RANDOM_MAX_COL):
+ *  it turns often (never running straight for long), refuses to hug its own road,
+ *  drifts into open space and keeps going until it covers a good chunk of the map.
+ *  Once long enough it steers to [RANDOM_MAX_COL, HQ_ROW] and joins the fixed
+ *  final approach to the HQ. */
 export function generatePath(): [number, number][] {
   const randInt = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
-  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
   const minRow = 1;
   const maxRow = ROWS - 2;
+  const targetX = RANDOM_MAX_COL;
+  const targetY = HQ_ROW;
 
-  for (let attempt = 0; attempt < 400; attempt++) {
+  for (let attempt = 0; attempt < 1200; attempt++) {
     // choose which border the route enters from: west, north or south
     const roll = Math.random();
     const side: "left" | "top" | "bottom" = roll < 0.3 ? "left" : roll < 0.65 ? "top" : "bottom";
 
+    const pts: [number, number][] = [];
+    const visited = new Set<string>();
+    const mark = (x: number, y: number) => visited.add(cellKey(x, y));
+    const blocked = (x: number, y: number) =>
+      x < 0 || x > RANDOM_MAX_COL || y < minRow || y > maxRow || visited.has(cellKey(x, y));
+
+    // enter the map a few cells, then start weaving (no long straight border run)
     let curX: number;
     let curY: number;
-    const pts: [number, number][] = [];
-
+    let entryPt: [number, number];
     if (side === "left") {
       curY = randInt(minRow, maxRow);
-      curX = randInt(1, 3);
-      pts.push([-1, curY], [curX, curY]);
+      curX = randInt(2, 6);
+      entryPt = [-1, curY];
+      for (let x = 0; x <= curX; x++) mark(x, curY);
     } else {
-      // enter from the top (row -1) or bottom (row ROWS) border at any random column
       curX = randInt(1, RANDOM_MAX_COL - 1);
-      curY = randInt(minRow, maxRow);
       const entryY = side === "top" ? -1 : ROWS;
-      pts.push([curX, entryY], [curX, curY]);
+      curY = side === "top" ? randInt(2, 6) : randInt(ROWS - 7, ROWS - 3);
+      entryPt = [curX, entryY];
+      const from = side === "top" ? 0 : curY;
+      const to = side === "top" ? curY : ROWS - 1;
+      for (let y = from; y <= to; y++) mark(curX, y);
     }
 
-    // random self-avoiding walk: alternate horizontal and vertical runs,
-    // each with random direction (including westward backtracks) and length
-    const segments = randInt(4, 10);
-    let horizontalNext = side !== "left"; // west entry came in horizontally, top/bottom vertically
-    for (let s = 0; s < segments; s++) {
-      if (horizontalNext) {
-        const dir = Math.random() < 0.62 ? 1 : -1; // mostly east, sometimes double back west
-        const len = randInt(1, Math.max(7, Math.floor(RANDOM_MAX_COL / 4)));
-        let nx = clamp(curX + dir * len, 0, RANDOM_MAX_COL);
-        if (nx === curX) {
-          // pinned against the west edge: run the other way
-          nx = clamp(curX - dir * len, 0, RANDOM_MAX_COL);
-          if (nx === curX) { horizontalNext = false; continue; }
+    const walk: [number, number][] = [[curX, curY]];
+    // how much ground this route should cover before heading for the HQ approach
+    const wantLen = randInt(150, 280);
+    const maxStraight = randInt(2, 5); // never run straight longer than this
+    let straightRun = 1;
+    let lastDir: string = side === "left" ? "E" : side === "top" ? "S" : "N";
+
+    const dirs: { name: string; dx: number; dy: number }[] = [
+      { name: "E", dx: 1, dy: 0 },
+      { name: "W", dx: -1, dy: 0 },
+      { name: "S", dx: 0, dy: 1 },
+      { name: "N", dx: 0, dy: -1 },
+    ];
+
+    // try to finish: route to [targetX, targetY] with at most one corner,
+    // through free cells only; returns true and extends the walk on success.
+    // Only allowed when close, so the tail never becomes one long straight line.
+    const tryFinish = (): boolean => {
+      const manDist = Math.abs(curX - targetX) + Math.abs(curY - targetY);
+      if (manDist > 14) return false;
+      const routes: [number, number][][] = [
+        [[targetX, curY], [targetX, targetY]],
+        [[curX, targetY], [targetX, targetY]],
+      ];
+      for (const route of routes) {
+        const cellsOnRoute: [number, number][] = [];
+        let px = curX;
+        let py = curY;
+        let ok = true;
+        for (const [wx, wy] of route) {
+          const dx = Math.sign(wx - px);
+          const dy = Math.sign(wy - py);
+          while (px !== wx || py !== wy) {
+            px += dx;
+            py += dy;
+            if (blocked(px, py)) { ok = false; break; }
+            cellsOnRoute.push([px, py]);
+          }
+          if (!ok) break;
         }
-        curX = nx;
-        pts.push([curX, curY]);
-      } else {
-        const dir = Math.random() < 0.5 ? 1 : -1;
-        const len = randInt(1, Math.max(4, Math.floor(ROWS / 2)));
-        let ny = clamp(curY + dir * len, minRow, maxRow);
-        if (ny === curY) {
-          // pinned against the top/bottom edge: run the other way
-          ny = clamp(curY - dir * len, minRow, maxRow);
-          if (ny === curY) { horizontalNext = true; continue; }
-        }
-        curY = ny;
-        pts.push([curX, curY]);
+        if (!ok) continue;
+        for (const [cx, cy] of cellsOnRoute) mark(cx, cy);
+        walk.push(...cellsOnRoute);
+        return true;
       }
-      horizontalNext = !horizontalNext;
-    }
+      return false;
+    };
 
-    // join the start of the fixed approach [RANDOM_MAX_COL, HQ_ROW].
-    // Pick a random corner order (horizontal-first or vertical-first) to get there.
-    const targetX = RANDOM_MAX_COL;
-    const targetY = HQ_ROW;
-    if (Math.random() < 0.5) {
-      if (curX !== targetX) { curX = targetX; pts.push([curX, curY]); }
-      if (curY !== targetY) { curY = targetY; pts.push([curX, curY]); }
-    } else {
-      if (curY !== targetY) { curY = targetY; pts.push([curX, curY]); }
-      if (curX !== targetX) { curX = targetX; pts.push([curX, curY]); }
-    }
+    let done = false;
+    for (let step = 0; step < 900 && !done; step++) {
+      // once enough ground is covered, try to join the start of the fixed approach
+      if (visited.size >= wantLen - 10 && (curX === targetX || curY === targetY)) {
+        if (tryFinish()) { done = true; break; }
+      }
+      if (visited.size >= wantLen && tryFinish()) { done = true; break; }
 
+      const seeking = visited.size >= wantLen - 10;
+      const curDist = Math.abs(curX - targetX) + Math.abs(curY - targetY);
+      type Cand = { nx: number; ny: number; dir: string; hug: number; w: number };
+      const cands: Cand[] = [];
+      for (const d of dirs) {
+        if (d.name === lastDir && straightRun >= maxStraight) continue; // force a turn
+        const nx = curX + d.dx;
+        const ny = curY + d.dy;
+        if (blocked(nx, ny)) continue;
+        // how much earlier road this cell touches (current cell counts as one)
+        let hug = 0;
+        for (const n of dirs) if (visited.has(cellKey(nx + n.dx, ny + n.dy))) hug++;
+        hug = Math.max(0, hug - 1);
+        // look-ahead: how much open space lies ahead in this direction
+        let open = 0;
+        for (let k = 2; k <= 7; k++) {
+          if (blocked(curX + d.dx * k, curY + d.dy * k)) break;
+          open++;
+        }
+        const ndist = Math.abs(nx - targetX) + Math.abs(ny - targetY);
+        let w = 1 + open * 0.45;                       // drift toward open space
+        if (d.name !== lastDir) w *= 1.35;             // prefer turning: wiggly lines
+        if (hug > 0) w *= 0.12;                        // avoid hugging its own road
+        if (seeking) w *= ndist < curDist ? 4 : ndist === curDist ? 0.6 : 0.15;
+        w *= 0.6 + Math.random() * 0.8;                // keep it unpredictable
+        cands.push({ nx, ny, dir: d.name, hug, w });
+      }
+      if (cands.length === 0) {
+        // dead end: keep the route if it is long enough and can still join the approach
+        if (tryFinish()) done = true;
+        break;
+      }
+      // strongly prefer cells that touch no earlier road (keeps lanes apart, spreads coverage)
+      const clean = cands.filter((c) => c.hug === 0);
+      const pool = clean.length ? clean : cands;
+      let total = 0;
+      for (const c of pool) total += c.w;
+      let pick = Math.random() * total;
+      let chosen = pool[pool.length - 1];
+      for (const c of pool) {
+        pick -= c.w;
+        if (pick <= 0) { chosen = c; break; }
+      }
+      curX = chosen.nx;
+      curY = chosen.ny;
+      straightRun = chosen.dir === lastDir ? straightRun + 1 : 1;
+      lastDir = chosen.dir;
+      mark(curX, curY);
+      walk.push([curX, curY]);
+    }
+    if (!done) continue;
+
+    // compress the cell-by-cell walk into corner waypoints
+    const corners: [number, number][] = [walk[0]];
+    for (let i = 1; i < walk.length - 1; i++) {
+      const [px, py] = walk[i - 1];
+      const [cx, cy] = walk[i];
+      const [nx, ny] = walk[i + 1];
+      const sameDir =
+        Math.sign(cx - px) === Math.sign(nx - cx) &&
+        Math.sign(cy - py) === Math.sign(ny - cy);
+      if (!sameDir) corners.push([cx, cy]);
+    }
+    corners.push(walk[walk.length - 1]);
+
+    pts.push(entryPt, ...corners);
     // fixed final approach through the red zone to HQ
     pts.push([HQ_ZONE_MIN_COL, HQ_ROW]);
     pts.push([BASE_CELL[0], HQ_ROW]);
@@ -196,8 +287,8 @@ export function generatePath(): [number, number][] {
       }
     }
     if (bad) continue;
-    if (cleaned.length < 6) continue;
-    if (cellSet.size < 45 || cellSet.size > 175) continue;
+    if (cleaned.length < 8) continue;
+    if (cellSet.size < 110 || cellSet.size > 360) continue;
     return cleaned;
   }
 

@@ -8,7 +8,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full history of changes.
 
 ### Latest
 
-- **The purple enemy path is now randomized every new game.** A fresh route is generated from a random border — west (left), north (top) or south (bottom) — to the final HQ approach; the random portion never enters the right-side HQ zone (the rightmost 7 columns), where only the fixed final approach along the HQ's row is used. The route is a free random walk with random run lengths and directions, so it can zigzag, staircase or double back before reaching the HQ approach.
+- **The purple enemy path is now randomized every new game.** A fresh route is generated from a random border — west (left), north (top) or south (bottom) — to the final HQ approach; the random portion never enters the right-side HQ zone (the rightmost 7 columns), where only the fixed final approach along the HQ's row is used. The route is a jittery self-avoiding walk that turns at least every few cells, avoids hugging its own road, drifts into open space and keeps going until it has covered a large part of the map (roughly 110–300 cells) before joining the fixed HQ approach — so it zigzags, staircases and doubles back instead of running in straight lines.
 - **The map is now 40 × 24 cells (1600 × 960 px)** — more room to build, with the HQ zone shifted to the new right edge.
 - **Flame vents now aim at the nearest point on the purple enemy path** instead of pointing to the right by default.
 

@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file.
 - Larger map: initially 32 × 20 cells (1280 × 800 px) and then 40 × 24 cells (1600 × 960 px canvas, up from the original 25 × 16 / 1000 × 640), with the HQ footprint, final approach and red zone derived from the map size
 - Dev-only dashed red outline marking the HQ red zone (toggle `DEV_SHOW_RED_ZONE` in `game/render.ts`)
 - Freer path randomization: the random zone is now a self-avoiding walk with alternating horizontal/vertical runs of random length and direction, including westward double-backs, staircase jogs and a randomly chosen corner order when joining the final HQ approach
+- Rebuilt path generator for more wiggly, map-wide routes: a jittery self-avoiding walk that never runs straight for more than a few cells, avoids touching its own road, drifts toward open space and keeps going until it has covered roughly 110–300 cells before steering to the HQ approach (average route is now ~170 cells, about 2.6× longer than before)
 
 ### Changed
 
