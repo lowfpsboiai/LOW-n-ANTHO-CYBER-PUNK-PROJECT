@@ -1,6 +1,16 @@
 /* NEON GRID — canvas renderer */
 
-import { CELL, COLS, H, PATH_CELLS, ROWS, W, TOWERS, BUILD_PADS } from "./data";
+import {
+  CELL,
+  COLS,
+  H,
+  PATH_CELLS,
+  ROWS,
+  W,
+  TOWERS,
+  BUILD_PADS,
+  WALK_CELLS,
+} from "./data";
 import { BASE_POS, FLY_PATH, PATH_PX } from "./engine";
 import { GameEngine } from "./engine";
 import type { HoverUi } from "./types";
@@ -94,25 +104,36 @@ export function drawScene(
     }
   }
 
-  /* ---- road ---- */
+  /* ---- walk ground: dark open land, no grid lines, no squares ---- */
+  if (WALK_CELLS.size > 0) {
+    /* paint over grid lines and city blocks with near-black */
+    ctx.fillStyle = "#040610";
+    for (const k of WALK_CELLS) {
+      const [cx, cy] = k.split(",").map(Number);
+      ctx.fillRect(cx * CELL - 1, cy * CELL - 1, CELL + 2, CELL + 2);
+    }
+  }
+  /* classic narrow road (tier 1) */
   ctx.fillStyle = "rgba(10,13,26,0.95)";
   for (const k of PATH_CELLS) {
     const [cx, cy] = k.split(",").map(Number);
     ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
   }
-  /* GRIDFORGE build pads — obvious build zones along the road */
+  /* raised build plots — lighter blue high ground, same look as classic pads */
   if (BUILD_PADS.size > 0) {
     ctx.save();
     for (const k of BUILD_PADS) {
       const [cx, cy] = k.split(",").map(Number);
-      if (PATH_CELLS.has(k)) continue;
+      if (PATH_CELLS.has(k) || WALK_CELLS.has(k)) continue;
       const x = cx * CELL;
       const y = cy * CELL;
-      ctx.fillStyle = "rgba(58,255,142,0.05)";
+      ctx.fillStyle = "rgba(0,240,255,0.10)";
       ctx.fillRect(x, y, CELL, CELL);
-      ctx.strokeStyle = "rgba(58,255,142,0.16)";
+      ctx.strokeStyle = "rgba(0,240,255,0.35)";
       ctx.lineWidth = 1;
-      ctx.strokeRect(x + 4.5, y + 4.5, CELL - 9, CELL - 9);
+      ctx.strokeRect(x + 3.5, y + 3.5, CELL - 7, CELL - 7);
+      ctx.fillStyle = "rgba(0,240,255,0.20)";
+      ctx.fillRect(x, y, CELL, 3);
     }
     ctx.restore();
   }

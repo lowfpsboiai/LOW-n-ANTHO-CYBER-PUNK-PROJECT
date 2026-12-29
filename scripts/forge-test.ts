@@ -64,5 +64,22 @@ console.log(`\n== sample: ${sample.name} (len=${sample.length}, chokes=${sample.
 console.log(asciiMap(sample));
 console.log("#=road  +=buildPad  H=HQ");
 
+// 7. tier 2: wide walk land + flood mode
+const t2 = forgeMap("TIER2-TEST", 2);
+check("tier2 has wide walk land", t2.walkCells.size > t2.pathCells.size * 2, `walk=${t2.walkCells.size} path=${t2.pathCells.size}`);
+check("tier2 uses flood movement", t2.moveMode === "flood");
+check("tier2 walk excludes build pads", [...t2.walkCells].every((k) => !t2.buildPads.has(k)));
+check("tier2 build pads generous", t2.buildPads.size >= 40, `pads=${t2.buildPads.size}`);
+
+// 8. tier 3: three gates
+const t3 = forgeMap("TIER3-TEST", 3);
+check("tier3 has 3 gates", t3.gates.length === 3, `gates=${t3.gates.length}`);
+check("tier3 flood mode", t3.moveMode === "flood");
+
+// 9. tier 1 stays classic road movement
+const t1 = forgeMap("TIER1-TEST", 1);
+check("tier1 is road mode", t1.moveMode === "road");
+check("tier1 walk == path (narrow)", t1.walkCells.size === t1.pathCells.size);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

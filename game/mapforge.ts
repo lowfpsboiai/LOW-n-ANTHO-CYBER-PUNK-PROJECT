@@ -15,11 +15,19 @@ export interface ForgeMap {
   name: string;
   path: [number, number][];
   pathCells: Set<string>;
+  /** walk ground: wide flood corridor (dilation of the spine) */
+  walkCells: Set<string>;
   buildPads: Set<string>;
+  /** spawn gates in px (tier 3 = multiple) */
+  gates: { x: number; y: number }[];
+  moveMode: "road" | "flood";
   /** rough stats for the log line */
   length: number;
   chokes: number;
 }
+
+/** map tiers: 1 = classic single road, 2 = wide flood land, 3 = multi-gate siege */
+export type MapTier = 1 | 2 | 3;
 
 /* ---- seeded RNG (xmur3 + mulberry32) ---- */
 
@@ -75,6 +83,20 @@ function buildCells(path: [number, number][]): Set<string> {
   const s = new Set<string>();
   for (const [cx, cy] of path) s.add(cellKey(cx, cy));
   return s;
+}
+
+/** dilate a cell set by N cells (Chebyshev radius) — carves the wide walk land */
+function dilate(cells: Set<string>, n: number): Set<string> {
+  const out = new Set<string>();
+  for (const k of cells) {
+    const [cx, cy] = k.split(",").map(Number);
+    for (let dx = -n; dx <= n; dx++)
+      for (let dy = -n; dy <= n; dy++) {
+        const k2 = cellKey(cx + dx, cy + dy);
+        if (!out.has(k2)) out.add(k2);
+      }
+  }
+  return out;
 }
 
 /** buildable cells (8-neighbourhood) adjacent to the road */
@@ -230,8 +252,10 @@ function validate(path: Wp[]): boolean {
 
 /* ---- public API ---- */
 
-/** expand waypoints into a full ForgeMap; returns null if invalid */
-function mapFromWaypoints(name: string, wp: Wp[]): ForgeMap | null {
+const HQ = { cx: 23, cy: 8 };
+
+/** expand waypoints into a tiered ForgeMap; returns null if invalid */
+function mapFromWaypoints(name: string, wp: Wp[], tier: MapTier): ForgeMap | null {
   // expand waypoints into a full cell path first
   const path: [number, number][] = [];
   for (let i = 0; i < wp.length - 1; i++) {
@@ -241,28 +265,65 @@ function mapFromWaypoints(name: string, wp: Wp[]): ForgeMap | null {
   }
   if (!validate(path)) return null;
   const pathCells = buildCells(path);
+
+  // gates: tier 3 adds extra spawn points on other edges
+  const hqPx = { x: HQ.cx * 40 + 20, y: HQ.cy * 40 + 20 };
+  const first = path[0];
+  const gates = [{ x: first[0] * 40 + 20, y: first[1] * 40 + 20 }];
+  if (tier >= 3) {
+    gates.push({ x: first[0] * 40 + 20, y: -30 }); // north edge
+    gates.push({ x: first[0] * 40 + 20, y: 16 * 40 + 30 }); // south edge
+  }
+
+  if (tier === 1) {
+    // classic: narrow road, waypoint movement
+    return {
+      name,
+      path,
+      pathCells,
+      walkCells: pathCells,
+      buildPads: buildPads(pathCells),
+      gates,
+      moveMode: "road",
+      length: path.length,
+      chokes: countChokes(path),
+    };
+  }
+
+  // tier 2+: wide walk land — dilate the spine into a flood corridor
+  const walkRadius = tier >= 3 ? 2 : 2;
+  const walkCells = dilate(pathCells, walkRadius);
+
+  // raised build ground: everything walkable-adjacent, minus walk land
+  const pads = buildPads(walkCells);
+  for (const k of walkCells) pads.delete(k);
+
   return {
-    name,
+    name: name + (tier >= 3 ? " SIEGE" : " FIELD"),
     path,
     pathCells,
-    buildPads: buildPads(pathCells),
+    walkCells,
+    buildPads: pads,
+    gates,
+    moveMode: "flood",
     length: path.length,
     chokes: countChokes(path),
   };
 }
 
 /** generate a validated map from a seed string; deterministic */
-export function forgeMap(seed: string): ForgeMap {
+export function forgeMap(seed: string, tier: MapTier = 1): ForgeMap {
   const r = rngForSeed(seed);
   for (let attempt = 0; attempt < 40; attempt++) {
     const arch = ARCHETYPES[Math.floor(r() * ARCHETYPES.length)];
-    const map = mapFromWaypoints(arch.name, arch.gen(r));
+    const map = mapFromWaypoints(arch.name, arch.gen(r), tier);
     if (map) return map;
   }
   // deterministic fallback (should never hit): serpentine with fixed rows
   const fallback = mapFromWaypoints(
     "SERPENTINE",
-    serpentine(rngForSeed(seed + "|fallback"))
+    serpentine(rngForSeed(seed + "|fallback")),
+    tier
   )!;
   return fallback;
 }

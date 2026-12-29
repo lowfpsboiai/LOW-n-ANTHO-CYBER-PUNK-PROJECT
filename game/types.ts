@@ -3,6 +3,14 @@
 export type Vec = { x: number; y: number };
 export type Cell = { cx: number; cy: number };
 
+/** per-enemy free-steering state (SWOP flood movement) */
+export interface FloodState {
+  goalOff: Vec;
+  wobAmp: number;
+  wobFreq: number;
+  wobPhase: number;
+}
+
 export type TowerKind =
   | "sentry"
   | "laser"
@@ -108,6 +116,8 @@ export interface Enemy {
   bob: number;
   dead: boolean;
   reward: number;
+  angle?: number; // facing (flood mode)
+  flood?: FloodState; // set when MOVE_MODE === "flood"
 }
 
 export interface Tower {

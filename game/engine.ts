@@ -23,6 +23,7 @@ import {
   WAVES,
   cellCenter,
   cellKey,
+  BUILD_PADS,
   genEndlessWave,
   genHordeWave,
   upgradeCost,
@@ -36,6 +37,7 @@ import type {
   Effect,
   Enemy,
   FloatText,
+  FloodState,
   LogEntry,
   Particle,
   PowerId,
@@ -61,6 +63,39 @@ export function rebuildPathGeometry() {
   PATH_PX.push(...PATH.map(([c, r]) => cellCenter(c, r)));
   FLY_PATH[0] = { x: -30, y: BASE_POS.y };
   FLY_PATH[1] = { x: BASE_POS.x, y: BASE_POS.y };
+}
+
+/* ---- SWOP FLOOD movement (mapTier >= 2) ----
+ * Enemies ignore waypoints and steer freely across open ground
+ * toward the HQ, as a converging mass — "Sir, We Have an Orc Problem".
+ */
+
+/** active spawn gates for the current map tier (tier 3 = multiple) */
+export let GATES: { x: number; y: number }[] = [
+  { x: -30, y: BASE_POS.y },
+];
+
+/** movement mode: "road" (waypoints) or "flood" (free steering) */
+export let MOVE_MODE: "road" | "flood" = "road";
+
+export function setForgeMovement(
+  mode: "road" | "flood",
+  gates: { x: number; y: number }[]
+) {
+  MOVE_MODE = mode;
+  GATES = gates;
+}
+
+/** per-enemy flood state: personal goal offset + wobble phase (types.ts) */
+export function makeFloodState(r = Math.random): FloodState {
+  const ang = r() * Math.PI * 2;
+  const rad = r() * 26; // land within ~half a cell of the HQ center
+  return {
+    goalOff: { x: Math.cos(ang) * rad, y: Math.sin(ang) * rad },
+    wobAmp: 14 + r() * 30,
+    wobFreq: 0.6 + r() * 1.4,
+    wobPhase: r() * Math.PI * 2,
+  };
 }
 
 /* nearest point on the ground path, used to aim flame vents */
@@ -284,6 +319,13 @@ export class GameEngine {
     const cost = this.adminCredits ? 0 : this.costOf(kind);
     if (this.occupied.has(cellKey(cell.cx, cell.cy)))
       return { ok: false, msg: "Cell occupied" };
+    /* forge maps: towers only on raised plots, never on the walk land */
+    if (
+      BUILD_PADS.size > 0 &&
+      !BUILD_PADS.has(cellKey(cell.cx, cell.cy))
+    ) {
+      return { ok: false, msg: "Build on raised ground (green plots) only" };
+    }
     if (this.credits < cost) return { ok: false, msg: "Not enough credits" };
     if (def.powerDraw > 0 && this.powerCap - this.powerUsed < def.powerDraw)
       return { ok: false, msg: "Not enough power — build a reactor" };
@@ -471,9 +513,16 @@ export class GameEngine {
       shield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       maxShield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       shieldTimer: 0,
-      pos: { x: FLY_PATH[0].x, y: FLY_PATH[0].y + (Math.random() * 30 - 15) },
+      pos: {
+        x: GATES[Math.floor(Math.random() * GATES.length)].x,
+        y:
+          GATES.length > 1
+            ? GATES[0].y + (Math.random() * 60 - 30)
+            : GATES[0].y + (Math.random() * 30 - 15),
+      },
       wpIdx: 0,
       flying: def.flying,
+      flood: MOVE_MODE === "flood" && !def.flying ? makeFloodState() : undefined,
       dist: 0,
       slowT: 0,
       stunT: 0,
@@ -735,26 +784,51 @@ export class GameEngine {
 
       if (e.stunT <= 0) {
         const speed = e.def.speed * (e.slowT > 0 ? 0.55 : 1);
-        const wps = e.flying ? FLY_PATH : PATH_PX;
-        let remaining = speed * dt;
-        while (remaining > 0 && e.wpIdx < wps.length) {
-          const wp = wps[e.wpIdx];
-          const dx = wp.x - e.pos.x;
-          const dy = wp.y - e.pos.y;
-          const d = Math.hypot(dx, dy);
-          if (d <= remaining) {
-            e.pos.x = wp.x;
-            e.pos.y = wp.y;
-            remaining -= d;
-            e.wpIdx++;
-          } else {
-            e.pos.x += (dx / d) * remaining;
-            e.pos.y += (dy / d) * remaining;
-            remaining = 0;
+        if (!e.flying && MOVE_MODE === "flood" && e.flood) {
+          /* SWOP flood: steer freely toward personal goal near the HQ */
+          const gx = BASE_POS.x + e.flood.goalOff.x;
+          const gy = BASE_POS.y + e.flood.goalOff.y;
+          let dx = gx - e.pos.x;
+          let dy = gy - e.pos.y;
+          const d = Math.hypot(dx, dy) || 1;
+          dx /= d;
+          dy /= d;
+          // lateral wobble so the mass flows instead of beelining
+          const wob = Math.sin(this.time * e.flood.wobFreq + e.flood.wobPhase) * e.flood.wobAmp;
+          const wx = -dy * wob;
+          const wy = dx * wob;
+          let vx = (dx + (wx / Math.max(d, 1)) * 0.6);
+          let vy = (dy + (wy / Math.max(d, 1)) * 0.6);
+          const vl = Math.hypot(vx, vy) || 1;
+          vx /= vl;
+          vy /= vl;
+          e.pos.x += vx * speed * dt;
+          e.pos.y += vy * speed * dt;
+          e.dist += speed * dt;
+          e.angle = Math.atan2(vy, vx);
+          if (d < 30) this.leakEnemy(e);
+        } else {
+          const wps = e.flying ? FLY_PATH : PATH_PX;
+          let remaining = speed * dt;
+          while (remaining > 0 && e.wpIdx < wps.length) {
+            const wp = wps[e.wpIdx];
+            const dx = wp.x - e.pos.x;
+            const dy = wp.y - e.pos.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= remaining) {
+              e.pos.x = wp.x;
+              e.pos.y = wp.y;
+              remaining -= d;
+              e.wpIdx++;
+            } else {
+              e.pos.x += (dx / d) * remaining;
+              e.pos.y += (dy / d) * remaining;
+              remaining = 0;
+            }
           }
+          e.dist += speed * dt;
+          if (e.wpIdx >= wps.length) this.leakEnemy(e);
         }
-        e.dist += speed * dt;
-        if (e.wpIdx >= wps.length) this.leakEnemy(e);
       }
     }
     this.enemies = this.enemies.filter((e) => !e.dead);

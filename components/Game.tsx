@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GameEngine } from "@/game/engine";
-import { rebuildPathGeometry } from "@/game/engine";
+import { rebuildPathGeometry, setForgeMovement, BASE_POS } from "@/game/engine";
 import { drawScene } from "@/game/render";
 import { forgeMap } from "@/game/mapforge";
+import type { ForgeMap } from "@/game/mapforge";
 import {
   setForgeMap,
   resetForgeMap,
@@ -151,6 +152,7 @@ export default function Game() {
   const [musicVol, setMusicVol] = useState(0.5);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [horde, setHorde] = useState(false);
+  const [hordeTier, setHordeTier] = useState<1 | 2 | 3>(2);
   const [seedInput, setSeedInput] = useState("");
 
   const engineRef = useRef<GameEngine | null>(null);
@@ -420,11 +422,47 @@ export default function Game() {
     sfx.init();
     // apply GRIDFORGE map if horde mode with a seed
     if (horde && seedInput.trim()) {
-      const fm = forgeMap(seedInput.trim());
-      setForgeMap(fm.path, fm.pathCells, fm.buildPads, fm.name);
-      GameEngine.hordeMode = true;
+      const tier = hordeTier;
+      const raw = seedInput.trim();
+      if (raw.startsWith("!json:")) {
+        /* custom painted map from the /editor export */
+        try {
+          const payload = JSON.parse(raw.slice(6));
+          const fm: ForgeMap = {
+            name: payload.mapName || "CUSTOM",
+            path: [
+              [-1, 8],
+              [23, 8],
+            ],
+            pathCells: new Set<string>(payload.walk),
+            walkCells: new Set<string>(payload.walk),
+            buildPads: new Set<string>(payload.plots),
+            gates: payload.gates.map((g: { cx: number; cy: number }) => ({
+              x: g.cx * CELL + 20,
+              y: g.cy * CELL + 20,
+            })),
+            moveMode: "flood",
+            length: payload.walk.length,
+            chokes: 0,
+          };
+          setForgeMap(fm.path, fm.pathCells, fm.walkCells, fm.buildPads, fm.name);
+          setForgeMovement(fm.moveMode, fm.gates);
+          GameEngine.hordeMode = true;
+        } catch {
+          flashToast("Bad custom map JSON");
+          resetForgeMap();
+          setForgeMovement("road", [{ x: -30, y: BASE_POS.y }]);
+          GameEngine.hordeMode = false;
+        }
+      } else {
+        const fm = forgeMap(raw, tier);
+        setForgeMap(fm.path, fm.pathCells, fm.walkCells, fm.buildPads, fm.name);
+        setForgeMovement(fm.moveMode, fm.gates);
+        GameEngine.hordeMode = tier >= 2;
+      }
     } else {
       resetForgeMap();
+      setForgeMovement("road", [{ x: -30, y: BASE_POS.y }]);
       GameEngine.hordeMode = false;
     }
     rebuildPathGeometry();
@@ -611,6 +649,27 @@ export default function Game() {
             [ RANDOM ]
           </button>
         </div>
+        {horde && (
+          <div className="forgeRow">
+            <span className="tierLabel">MAP TIER:</span>
+            {([1, 2, 3] as const).map((t) => (
+              <button
+                key={t}
+                className={`btn tierBtn ${hordeTier === t ? "on" : ""}`}
+                onClick={() => {
+                  setHordeTier(t);
+                  sfx.play("click");
+                }}
+              >
+                {t === 1
+                  ? "1 // ROAD"
+                  : t === 2
+                    ? "2 // OPEN FIELD"
+                    : "3 // 3-GATE SIEGE"}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="centerRow">
           <button
             className="btn solid"

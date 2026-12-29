@@ -71,8 +71,11 @@ export function isBuildable(cx: number, cy: number) {
  * (engine, renderer, UI), so the forge swaps their CONTENTS in place.
  */
 
-/** build pads for the current map (cosmetic highlight + forge validation) */
+/** build pads for the current map (raised buildable plots) */
 export const BUILD_PADS: Set<string> = new Set();
+
+/** walk ground: wide flood corridor (dark land the horde crosses) */
+export const WALK_CELLS: Set<string> = new Set();
 
 /** current map display name ("" for the classic map) */
 export let MAP_NAME = "";
@@ -80,6 +83,7 @@ export let MAP_NAME = "";
 export function setForgeMap(
   path: [number, number][],
   pathCells: Set<string>,
+  walkCells: Set<string>,
   buildPads: Set<string>,
   name: string
 ) {
@@ -87,6 +91,8 @@ export function setForgeMap(
   PATH.push(...path);
   PATH_CELLS.clear();
   for (const k of pathCells) PATH_CELLS.add(k);
+  WALK_CELLS.clear();
+  for (const k of walkCells) WALK_CELLS.add(k);
   BUILD_PADS.clear();
   for (const k of buildPads) BUILD_PADS.add(k);
   MAP_NAME = name;
@@ -98,6 +104,7 @@ export function resetForgeMap() {
   PATH.push(...CLASSIC_PATH);
   PATH_CELLS.clear();
   for (const [x, y] of PATH) PATH_CELLS.add(cellKey(x, y));
+  WALK_CELLS.clear();
   BUILD_PADS.clear();
   MAP_NAME = "";
 }

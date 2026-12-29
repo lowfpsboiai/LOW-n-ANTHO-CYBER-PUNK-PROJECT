@@ -1008,3 +1008,20 @@ body {
 .seedInput:disabled {
   opacity: 0.35;
 }
+
+.tierLabel {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #6d78a8;
+}
+.tierBtn {
+  border: 1px solid rgba(0, 240, 255, 0.4);
+  font-size: 10px;
+  padding: 6px 10px;
+}
+.tierBtn.on {
+  background: rgba(0, 240, 255, 0.15);
+  border-color: #00f0ff;
+  color: #00f0ff;
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.3);
+}
