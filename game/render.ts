@@ -9,6 +9,7 @@ import {
   TOWERS,
   DEFAULT_PATH,
   DEFAULT_PATH_CELLS,
+  HQ_ZONE_MIN_COL,
   cellCenter,
   isBuildable,
 } from "./data";
@@ -36,6 +37,10 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 const MONO = (px: number) => `${px}px 'Share Tech Mono', monospace`;
+
+/** DEV ONLY: draw an unfilled red outline around the HQ red zone (columns HQ_ZONE_MIN_COL..COLS-1).
+ *  Set to false to hide the debug overlay. */
+const DEV_SHOW_RED_ZONE = true;
 
 export function drawScene(
   ctx: CanvasRenderingContext2D,
@@ -167,6 +172,26 @@ export function drawScene(
   ctx.fillStyle = "rgba(255,74,94,0.15)";
   ctx.fillRect(sp.x - 4, sp.y - 20 * ps, 16, 40 * ps);
   ctx.restore();
+
+  /* ---- DEV ONLY: red-zone outline (unfilled box showing the forbidden columns) ---- */
+  if (DEV_SHOW_RED_ZONE) {
+    const zx = HQ_ZONE_MIN_COL * CELL;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,74,94,0.95)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 6]);
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = "#ff4a5e";
+    ctx.strokeRect(zx + 1, 1, W - zx - 2, H - 2);
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(255,74,94,0.95)";
+    ctx.font = MONO(11);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(`RED ZONE (DEV) · cols ${HQ_ZONE_MIN_COL}-${COLS - 1}`, zx + 8, 8);
+    ctx.restore();
+  }
 
   /* ---- HQ base ---- */
   ctx.save();
