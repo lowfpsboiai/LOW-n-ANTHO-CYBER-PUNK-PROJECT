@@ -40,6 +40,7 @@ check("laser far from reactor rejected", !r6.ok);
 
 console.log("== wire map ==");
 check("wireMap has 2 wired towers", eng.wireMap.size === 2, `size=${eng.wireMap.size}`);
+check("reactor adds +6 power", eng.powerCap === 12, `cap=${eng.powerCap}`);
 const wired = eng.towers.find((t) => t.def.id === "laser" && t.cell.cx === 20)!;
 const hqTid = eng.wireMap.get(wired.tid);
 check("near-HQ laser wired to HQ", hqTid === GameEngine.HQ_TID, `src=${hqTid}`);

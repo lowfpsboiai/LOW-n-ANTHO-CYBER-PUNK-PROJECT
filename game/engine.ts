@@ -241,8 +241,10 @@ export class GameEngine {
     this.powerUsed = 0;
     const rs: Tower[] = [];
     for (const t of this.towers) {
-      if (t.def.id === "reactor") rs.push(t);
-      else this.powerUsed += t.def.powerDraw;
+      if (t.def.id === "reactor") {
+        rs.push(t);
+        this.powerCap += this.reactorOutput(t.level);
+      } else this.powerUsed += t.def.powerDraw;
     }
     // grid-link bonus: each active link adds a fraction of the lower-output reactor's own output
     this.reactorLinkCount = this.reactorLinks().length;
