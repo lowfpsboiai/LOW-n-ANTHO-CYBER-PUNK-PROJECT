@@ -8,7 +8,13 @@ import { useRef, useState, useEffect, useCallback } from "react";
 import { COLS, ROWS, CELL } from "@/game/data";
 import type { ForgeMap } from "@/game/mapforge";
 
-type Brush = "walk" | "plot" | "erase" | "gate" | "line" | "rect" | "fill";
+type Brush = "walk" | "plot" | "erase" | "gate";
+type ShapeTool = "free" | "line" | "rect" | "fill";
+
+function hash(x: number, y: number) {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
 
 const HQ_CELL = { cx: 23, cy: 8 };
 
@@ -16,6 +22,7 @@ export default function MapEditor() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const painting = useRef(false);
   const [brush, setBrush] = useState<Brush>("walk");
+  const [shape, setShape] = useState<ShapeTool>("free");
   const [seed, setSeed] = useState("CUSTOM-1");
   const [name, setName] = useState("CUSTOM FIELD");
   const [tier, setTier] = useState<1 | 2 | 3>(2);
@@ -40,7 +47,7 @@ export default function MapEditor() {
   /* ---------- painting ---------- */
 
   const paint = useCallback(
-    (cx: number, cy: number, b: Brush) => {
+    (cx: number, cy: number, b: Brush, wOverride?: Set<string>, pOverride?: Set<string>) => {
       if (cx < 0 || cy < 0 || cx >= COLS || cy >= ROWS) return;
       // HQ footprint is always reserved
       if (cx >= 22 && cx <= 24 && cy >= 7 && cy <= 9) return;
@@ -51,6 +58,20 @@ export default function MapEditor() {
             ? g.filter((p) => !(p.cx === cx && p.cy === cy))
             : [...g, { cx, cy }].slice(0, 3)
         );
+        return;
+      }
+      if (wOverride && pOverride) {
+        // batch mode: mutate the provided working sets (one render at end)
+        if (b === "walk") {
+          wOverride.add(k);
+          pOverride.delete(k);
+        } else if (b === "plot") {
+          wOverride.delete(k);
+          pOverride.add(k);
+        } else {
+          wOverride.delete(k);
+          pOverride.delete(k);
+        }
         return;
       }
       setWalk((w) => {
@@ -83,6 +104,18 @@ export default function MapEditor() {
     []
   );
 
+  /* batch-paint many cells with one state commit (rect/line/flood use this) */
+  const paintBatch = useCallback(
+    (cells: { cx: number; cy: number }[], b: Brush) => {
+      const w = new Set(walk);
+      const p = new Set(plots);
+      for (const { cx, cy } of cells) paint(cx, cy, b, w, p);
+      setWalk(w);
+      setPlots(p);
+    },
+    [walk, plots, paint]
+  );
+
   const cellFromEvent = (ev: React.PointerEvent<HTMLCanvasElement>) => {
     const cv = ev.currentTarget;
     const rect = cv.getBoundingClientRect();
@@ -94,12 +127,16 @@ export default function MapEditor() {
   const onDown = (ev: React.PointerEvent<HTMLCanvasElement>) => {
     ev.preventDefault();
     const { cx, cy } = cellFromEvent(ev);
-    const b: Brush = ev.button === 2 ? "erase" : brush;
-    if (b === "line") { lineStart(cx, cy); return; }
-    if (b === "rect") { rectStart(cx, cy); return; }
-    if (b === "fill") { floodFill(cx, cy); return; }
+    if (ev.button === 2) {
+      painting.current = true;
+      applyBrushAt(cx, cy, "erase");
+      return;
+    }
+    if (shape === "line") { painting.current = true; lineStart(cx, cy); return; }
+    if (shape === "rect") { painting.current = true; rectStart(cx, cy); return; }
+    if (shape === "fill") { floodFill(cx, cy); return; }
     painting.current = true;
-    applyBrushAt(cx, cy, b);
+    applyBrushAt(cx, cy, brush);
   };
 
   const onMoveEv = (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -111,8 +148,8 @@ export default function MapEditor() {
   const onUp = (ev: React.PointerEvent<HTMLCanvasElement>) => {
     if (painting.current) {
       const { cx, cy } = cellFromEvent(ev);
-      if (brush === "line") lineEnd(cx, cy);
-      if (brush === "rect") rectEnd(cx, cy);
+      if (shape === "line") lineEnd(cx, cy);
+      if (shape === "rect") rectEnd(cx, cy);
     }
     painting.current = false;
   };
@@ -132,13 +169,15 @@ export default function MapEditor() {
     let err = dx - dy;
     let x = s.cx;
     let y = s.cy;
+    const cells: { cx: number; cy: number }[] = [];
     while (true) {
-      paint(x, y, brush);
+      cells.push({ cx: x, cy: y });
       if (x === cx && y === cy) break;
       const e2 = 2 * err;
       if (e2 > -dy) { err -= dy; x += sx; }
       if (e2 < dx) { err += dx; y += sy; }
     }
+    paintBatch(cells, brush);
     lineTo.current = null;
   };
 
@@ -150,12 +189,13 @@ export default function MapEditor() {
   const rectEnd = (cx: number, cy: number) => {
     const s = rectTo.current;
     if (!s) return;
+    const cells: { cx: number; cy: number }[] = [];
     for (let x = Math.min(s.cx, cx); x <= Math.max(s.cx, cx); x++)
       for (let y = Math.min(s.cy, cy); y <= Math.max(s.cy, cy); y++)
-        paint(x, y, brush);
+        cells.push({ cx: x, cy: y });
+    paintBatch(cells, brush);
     rectTo.current = null;
   };
-
   /* flood fill connected same-type region */
   const floodFill = (cx: number, cy: number) => {
     const k = key(cx, cy);
@@ -166,6 +206,7 @@ export default function MapEditor() {
     if (targetType === want) return;
     const stack = [[cx, cy]];
     const seen = new Set<string>();
+    const cells: { cx: number; cy: number }[] = [];
     while (stack.length) {
       const [x, y] = stack.pop()!;
       if (x < 0 || y < 0 || x >= COLS || y >= ROWS) continue;
@@ -174,9 +215,10 @@ export default function MapEditor() {
       seen.add(kk);
       const t = walk.has(kk) ? "walk" : plots.has(kk) ? "plot" : "none";
       if (t !== targetType) continue;
-      paint(x, y, brush);
+      cells.push({ cx: x, cy: y });
       stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
     }
+    paintBatch(cells, brush);
   };
 
   /* ---------- render ---------- */
@@ -212,25 +254,38 @@ export default function MapEditor() {
       ctx.stroke();
     }
 
-    // walk land: dark, no lines
-    ctx.fillStyle = "#040610";
+    // walk land: dark, textured, no lines
+    ctx.fillStyle = "#070a14";
     for (const k of walk) {
       const [cx, cy] = k.split(",").map(Number);
       ctx.fillRect(cx * CELL - 1, cy * CELL - 1, CELL + 2, CELL + 2);
+      const h1 = hash(cx * 7 + 1, cy * 13 + 3);
+      const h2 = hash(cx * 17 + 5, cy * 5 + 11);
+      const x = cx * CELL;
+      const y = cy * CELL;
+      ctx.fillStyle = h1 > 0.5 ? "rgba(20,26,48,0.55)" : "rgba(12,16,32,0.65)";
+      ctx.fillRect(x + h2 * 20, y + h1 * 24, 8 + h1 * 14, 2);
+      ctx.fillStyle = "rgba(26,34,60,0.7)";
+      ctx.fillRect(x + h1 * 30, y + h2 * 32, 2, 2);
+      ctx.fillRect(x + ((h2 * 37) % 34), y + ((h1 * 29) % 34), 1.5, 1.5);
     }
 
-    // raised plots: light blue high ground
+    // raised plots: dark blue textured high ground
     for (const k of plots) {
       const [cx, cy] = k.split(",").map(Number);
       if (walk.has(k)) continue;
+      const h1 = hash(cx * 11 + 7, cy * 3 + 2);
       const x = cx * CELL;
       const y = cy * CELL;
-      ctx.fillStyle = "rgba(0,240,255,0.16)";
+      ctx.fillStyle = h1 > 0.5 ? "rgba(14,34,56,0.95)" : "rgba(12,30,50,0.95)";
       ctx.fillRect(x, y, CELL, CELL);
-      ctx.strokeStyle = "rgba(0,240,255,0.55)";
+      ctx.fillStyle = "rgba(6,16,30,0.8)";
+      ctx.fillRect(x, y + CELL / 2, CELL, 1);
+      ctx.fillRect(x + CELL / 2, y, 1, CELL);
+      ctx.fillStyle = "rgba(45,110,140,0.55)";
+      ctx.fillRect(x, y, CELL, 2);
+      ctx.strokeStyle = "rgba(30,80,105,0.5)";
       ctx.strokeRect(x + 2.5, y + 2.5, CELL - 5, CELL - 5);
-      ctx.fillStyle = "rgba(0,240,255,0.30)";
-      ctx.fillRect(x, y, CELL, 3);
     }
 
     // HQ footprint
@@ -308,6 +363,113 @@ export default function MapEditor() {
     setStatus("cleared");
   };
 
+  /* ---------- save / load map files ---------- */
+
+  /* save: download the map JSON as a file (survives reloads, shareable) */
+  const saveMapFile = () => {
+    if (walk.size === 0) {
+      setStatus("nothing to save — paint the map first");
+      return;
+    }
+    const payload = {
+      seed,
+      tier,
+      mapName: name,
+      walk: [...walk],
+      plots: [...plots],
+      gates,
+    };
+    const json = JSON.stringify(payload, null, 1);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = (name || "map").replace(/[^a-z0-9_-]/gi, "-").toLowerCase() + ".json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus(`saved ${a.download} (${json.length} chars) — file lands in your Downloads folder`);
+  };
+
+  /* load: read a saved map JSON file back into the editor */
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const loadMapFile = (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const p = JSON.parse(String(reader.result));
+        if (!Array.isArray(p.walk) || !Array.isArray(p.plots) || !Array.isArray(p.gates))
+          throw new Error("bad shape");
+        setWalk(new Set(p.walk as string[]));
+        setPlots(new Set(p.plots as string[]));
+        setGates(p.gates as { cx: number; cy: number }[]);
+        if (p.mapName) setName(p.mapName);
+        if (p.seed) setSeed(p.seed);
+        if (p.tier) setTier(p.tier as 1 | 2 | 3);
+        setStatus(`loaded "${p.mapName ?? file.name}" — ${p.walk.length} walk, ${p.plots.length} plots, ${p.gates.length} gates`);
+      } catch {
+        setStatus("load failed: not a valid map JSON file");
+      }
+    };
+    reader.readAsText(file);
+    ev.target.value = ""; // allow re-loading the same file
+  };
+
+  /* list maps saved in the project's maps/ folder (served at /maps) */
+  const [savedMaps, setSavedMaps] = useState<string[]>([]);
+  const refreshSavedMaps = useCallback(async () => {
+    try {
+      const res = await fetch("/api/maps");
+      if (!res.ok) return;
+      const j = await res.json();
+      setSavedMaps(j.maps ?? []);
+    } catch {
+      /* endpoint not available */
+    }
+  }, []);
+  useEffect(() => {
+    refreshSavedMaps();
+  }, [refreshSavedMaps]);
+
+  const saveToProject = async () => {
+    if (walk.size === 0) {
+      setStatus("nothing to save — paint the map first");
+      return;
+    }
+    const payload = { seed, tier, mapName: name, walk: [...walk], plots: [...plots], gates };
+    const res = await fetch("/api/maps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const j = await res.json();
+    if (j.ok) {
+      setStatus(`saved to project: maps/${j.file} — playable via seed "map:${j.file}"`);
+      refreshSavedMaps();
+    } else {
+      setStatus(`save failed: ${j.error ?? res.status}`);
+    }
+  };
+
+  const loadFromProject = async (file: string) => {
+    try {
+      const res = await fetch(`/api/maps?file=${encodeURIComponent(file)}`);
+      const p = await res.json();
+      if (!p.map) throw new Error("no map");
+      const m = p.map;
+      setWalk(new Set(m.walk));
+      setPlots(new Set(m.plots));
+      setGates(m.gates);
+      if (m.mapName) setName(m.mapName);
+      if (m.seed) setSeed(m.seed);
+      if (m.tier) setTier(m.tier);
+      setStatus(`loaded maps/${file} — ready to edit or play`);
+    } catch {
+      setStatus(`load failed for ${file}`);
+    }
+  };
+
   /* import a previously exported JSON back into the editor */
   const importJson = () => {
     try {
@@ -338,14 +500,12 @@ export default function MapEditor() {
       </div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <span style={{ fontSize: 11, color: "#6d78a8" }}>MATERIAL:</span>
         {(
           [
             ["walk", "WALK LAND", "#0d1230"],
             ["plot", "RAISED PLOT", "#00f0ff"],
             ["gate", "GATE", "#ff4a5e"],
-            ["line", "LINE", "#ffe94a"],
-            ["rect", "RECT FILL", "#ffe94a"],
-            ["fill", "FLOOD FILL", "#3aff8e"],
             ["erase", "ERASE", "#6d78a8"],
           ] as [Brush, string, string][]
         ).map(([b, label, col]) => (
@@ -356,6 +516,35 @@ export default function MapEditor() {
               background: brush === b ? col : "transparent",
               color: brush === b ? "#05060e" : col,
               border: `1px solid ${col}`,
+              padding: "6px 14px",
+              fontFamily: "inherit",
+              fontSize: 11,
+              letterSpacing: 1,
+              cursor: "pointer",
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <span style={{ fontSize: 11, color: "#6d78a8" }}>TOOL:</span>
+        {(
+          [
+            ["free", "FREEHAND"],
+            ["line", "LINE"],
+            ["rect", "RECT FILL"],
+            ["fill", "FLOOD FILL"],
+          ] as [ShapeTool, string][]
+        ).map(([s, label]) => (
+          <button
+            key={s}
+            onClick={() => setShape(s)}
+            style={{
+              background: shape === s ? "#ffe94a" : "transparent",
+              color: shape === s ? "#05060e" : "#ffe94a",
+              border: "1px solid #ffe94a",
               padding: "6px 14px",
               fontFamily: "inherit",
               fontSize: 11,
@@ -391,6 +580,16 @@ export default function MapEditor() {
         <button onClick={exportJson} style={{ background: "#3aff8e", color: "#05060e", border: "none", padding: "7px 14px", fontFamily: "inherit", fontWeight: 700, cursor: "pointer" }}>
           EXPORT JSON
         </button>
+        <button onClick={saveMapFile} style={{ background: "#ffe94a", color: "#05060e", border: "none", padding: "7px 14px", fontFamily: "inherit", fontWeight: 700, cursor: "pointer" }}>
+          SAVE MAP
+        </button>
+        <button onClick={() => fileInputRef.current?.click()} style={{ background: "transparent", color: "#ffe94a", border: "1px solid #ffe94a", padding: "7px 14px", fontFamily: "inherit", cursor: "pointer" }}>
+          LOAD MAP
+        </button>
+        <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={loadMapFile} />
+        <button onClick={saveToProject} style={{ background: "transparent", color: "#3aff8e", border: "1px solid #3aff8e", padding: "7px 14px", fontFamily: "inherit", cursor: "pointer" }}>
+          SAVE TO PROJECT
+        </button>
         <button onClick={importJson} style={{ background: "transparent", color: "#ffe94a", border: "1px solid #ffe94a", padding: "7px 14px", fontFamily: "inherit", cursor: "pointer" }}>
           IMPORT JSON
         </button>
@@ -416,6 +615,29 @@ export default function MapEditor() {
             {s}x{s}
           </button>
         ))}      </div>
+
+      {savedMaps.length > 0 && (
+        <div style={{ display: "flex", gap: 8, marginBottom: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 11, color: "#6d78a8" }}>PROJECT MAPS:</span>
+          {savedMaps.map((f) => (
+            <button
+              key={f}
+              onClick={() => loadFromProject(f)}
+              style={{
+                background: "transparent",
+                color: "#00f0ff",
+                border: "1px solid rgba(0,240,255,0.4)",
+                padding: "5px 10px",
+                fontFamily: "inherit",
+                fontSize: 11,
+                cursor: "pointer",
+              }}
+            >
+              {f.replace(/\.json$/, "")}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12, alignItems: "center" }}>
         <input

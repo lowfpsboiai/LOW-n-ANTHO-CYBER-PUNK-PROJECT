@@ -104,13 +104,32 @@ export function drawScene(
     }
   }
 
-  /* ---- walk ground: dark open land, no grid lines, no squares ---- */
+  /* ---- walk ground: dark open land, lightly textured, no grid lines ---- */
   if (WALK_CELLS.size > 0) {
-    /* paint over grid lines and city blocks with near-black */
-    ctx.fillStyle = "#040610";
+    /* base: paint over grid lines and city blocks with near-black */
+    ctx.fillStyle = "#070a14";
     for (const k of WALK_CELLS) {
       const [cx, cy] = k.split(",").map(Number);
       ctx.fillRect(cx * CELL - 1, cy * CELL - 1, CELL + 2, CELL + 2);
+    }
+    /* texture: sparse grit speckles + faint scuff streaks, deterministic per cell */
+    for (const k of WALK_CELLS) {
+      const [cx, cy] = k.split(",").map(Number);
+      const h1 = hash(cx * 7 + 1, cy * 13 + 3);
+      const h2 = hash(cx * 17 + 5, cy * 5 + 11);
+      const x = cx * CELL;
+      const y = cy * CELL;
+      /* scuff streak */
+      ctx.fillStyle = h1 > 0.5 ? "rgba(20,26,48,0.55)" : "rgba(12,16,32,0.65)";
+      ctx.fillRect(x + h2 * 20, y + h1 * 24, 8 + h1 * 14, 2);
+      /* grit dots */
+      ctx.fillStyle = "rgba(26,34,60,0.7)";
+      ctx.fillRect(x + h1 * 30, y + h2 * 32, 2, 2);
+      ctx.fillRect(x + ((h2 * 37) % 34), y + ((h1 * 29) % 34), 1.5, 1.5);
+      if (h1 > 0.72) {
+        ctx.fillStyle = "rgba(30,40,70,0.5)";
+        ctx.fillRect(x + h2 * 26, y + h1 * 20, 3, 1.5);
+      }
     }
   }
   /* classic narrow road (tier 1) */
@@ -119,21 +138,36 @@ export function drawScene(
     const [cx, cy] = k.split(",").map(Number);
     ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
   }
-  /* raised build plots — lighter blue high ground, same look as classic pads */
+  /* raised build plots — darker blue high ground, textured plateaus */
   if (BUILD_PADS.size > 0) {
     ctx.save();
     for (const k of BUILD_PADS) {
       const [cx, cy] = k.split(",").map(Number);
       if (PATH_CELLS.has(k) || WALK_CELLS.has(k)) continue;
+      const h1 = hash(cx * 11 + 7, cy * 3 + 2);
+      const h2 = hash(cx * 5 + 13, cy * 19 + 5);
       const x = cx * CELL;
       const y = cy * CELL;
-      ctx.fillStyle = "rgba(0,240,255,0.10)";
+      /* plateau body: deep blue, slightly varied per cell */
+      ctx.fillStyle = h1 > 0.5 ? "rgba(14,34,56,0.95)" : "rgba(12,30,50,0.95)";
       ctx.fillRect(x, y, CELL, CELL);
-      ctx.strokeStyle = "rgba(0,240,255,0.35)";
+      /* texture: panel seams + rivet dots */
+      ctx.fillStyle = "rgba(6,16,30,0.8)";
+      ctx.fillRect(x, y + CELL / 2, CELL, 1); /* horizontal seam */
+      ctx.fillRect(x + CELL / 2, y, 1, CELL); /* vertical seam */
+      ctx.fillStyle = "rgba(0,240,255,0.10)";
+      ctx.fillRect(x + 3, y + 3, 2, 2);
+      ctx.fillRect(x + CELL - 6, y + CELL - 6, 2, 2);
+      /* worn highlight streak */
+      ctx.fillStyle = "rgba(40,80,110,0.25)";
+      if (h2 > 0.6) ctx.fillRect(x + h1 * 12, y + 6 + h2 * 8, 10, 1.5);
+      /* raised top edge — subtle, less neon */
+      ctx.fillStyle = "rgba(45,110,140,0.55)";
+      ctx.fillRect(x, y, CELL, 2);
+      /* faint outline, much dimmer than before */
+      ctx.strokeStyle = "rgba(30,80,105,0.5)";
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 3.5, y + 3.5, CELL - 7, CELL - 7);
-      ctx.fillStyle = "rgba(0,240,255,0.20)";
-      ctx.fillRect(x, y, CELL, 3);
     }
     ctx.restore();
   }

@@ -424,36 +424,62 @@ export default function Game() {
     if (horde && seedInput.trim()) {
       const tier = hordeTier;
       const raw = seedInput.trim();
+      const applyPayload = (payload: {
+        mapName?: string;
+        walk: string[];
+        plots: string[];
+        gates: { cx: number; cy: number }[];
+        tier?: number;
+      }) => {
+        const fm: ForgeMap = {
+          name: payload.mapName || "CUSTOM",
+          path: [
+            [-1, 8],
+            [23, 8],
+          ],
+          pathCells: new Set<string>(payload.walk),
+          walkCells: new Set<string>(payload.walk),
+          buildPads: new Set<string>(payload.plots),
+          gates: payload.gates.map((g) => ({
+            x: g.cx * CELL + 20,
+            y: g.cy * CELL + 20,
+          })),
+          moveMode: "flood",
+          length: payload.walk.length,
+          chokes: 0,
+        };
+        setForgeMap(fm.path, fm.pathCells, fm.walkCells, fm.buildPads, fm.name);
+        setForgeMovement(fm.moveMode, fm.gates);
+        GameEngine.hordeMode = true;
+      };
       if (raw.startsWith("!json:")) {
         /* custom painted map from the /editor export */
         try {
-          const payload = JSON.parse(raw.slice(6));
-          const fm: ForgeMap = {
-            name: payload.mapName || "CUSTOM",
-            path: [
-              [-1, 8],
-              [23, 8],
-            ],
-            pathCells: new Set<string>(payload.walk),
-            walkCells: new Set<string>(payload.walk),
-            buildPads: new Set<string>(payload.plots),
-            gates: payload.gates.map((g: { cx: number; cy: number }) => ({
-              x: g.cx * CELL + 20,
-              y: g.cy * CELL + 20,
-            })),
-            moveMode: "flood",
-            length: payload.walk.length,
-            chokes: 0,
-          };
-          setForgeMap(fm.path, fm.pathCells, fm.walkCells, fm.buildPads, fm.name);
-          setForgeMovement(fm.moveMode, fm.gates);
-          GameEngine.hordeMode = true;
+          applyPayload(JSON.parse(raw.slice(6)));
         } catch {
           flashToast("Bad custom map JSON");
           resetForgeMap();
           setForgeMovement("road", [{ x: -30, y: BASE_POS.y }]);
           GameEngine.hordeMode = false;
         }
+      } else if (raw.startsWith("map:")) {
+        /* map saved in the project maps/ folder via SAVE TO PROJECT */
+        fetch(`/api/maps?file=${encodeURIComponent(raw.slice(4))}`)
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.map) {
+              applyPayload(j.map);
+              rebuildPathGeometry();
+              engineRef.current = new GameEngine(d);
+              setDoctrine(d);
+              setScreen("game");
+              setTimeout(refresh, 0);
+            } else {
+              flashToast(`Map "${raw.slice(4)}" not found`);
+            }
+          })
+          .catch(() => flashToast("Map load failed"));
+        return; // async continuation above
       } else {
         const fm = forgeMap(raw, tier);
         setForgeMap(fm.path, fm.pathCells, fm.walkCells, fm.buildPads, fm.name);
