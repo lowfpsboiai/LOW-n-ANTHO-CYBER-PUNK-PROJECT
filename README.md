@@ -2,6 +2,14 @@
 
 A browser-based tower defense game built with **Next.js** and **React**. Hostiles stream from the west gate toward your HQ — build towers, manage power and credits, and survive 20 waves plus endless overtime.
 
+## Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full history of changes.
+
+### Latest
+
+- **Flame vents now aim at the nearest point on the purple enemy path** instead of pointing to the right by default.
+
 ## Features
 
 - Cyberpunk neon aesthetic rendered on HTML5 Canvas
@@ -71,7 +79,3 @@ npm start
 | `game/keybinds.ts` | Keybind persistence and defaults |
 | `game/types.ts` | Shared TypeScript types |
 | `public/` | Static assets |
-
-## Changelog
-
-See [CHANGELOG.md](./CHANGELOG.md) for a history of changes.
