@@ -56,6 +56,31 @@ export const FLY_PATH = [
   { x: BASE_POS.x, y: BASE_POS.y },
 ];
 
+/* nearest point on the ground path, used to aim flame vents */
+function closestPathPoint(x: number, y: number) {
+  let bestD2 = Infinity;
+  let bx = x;
+  let by = y;
+  for (let i = 0; i < PATH_PX.length - 1; i++) {
+    const a = PATH_PX[i];
+    const b = PATH_PX[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((x - a.x) * dx + (y - a.y) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = a.x + t * dx;
+    const py = a.y + t * dy;
+    const d2 = (x - px) * (x - px) + (y - py) * (y - py);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bx = px;
+      by = py;
+    }
+  }
+  return { x: bx, y: by };
+}
+
 interface DoctrineMods {
   dmgMult: number;
   rangeMult: number;
@@ -857,6 +882,8 @@ export class GameEngine {
 
       // flame: continuous aura
       if (t.def.aura === "burnfield") {
+        const near = closestPathPoint(t.pos.x, t.pos.y);
+        t.angle = Math.atan2(near.y - t.pos.y, near.x - t.pos.x);
         let any = false;
         for (const e of this.enemies) {
           if (e.dead || e.flying) continue;

@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+## [1.0.0] — 2026-12-29
+
+### Added
+
+- Complete cyberpunk tower defense game with HTML5 Canvas rendering
+- Eight tower types: Sentry, Laser, Railgun, Missile, EMP, Flame Vent, Reactor, Command Uplink
+- Power management system with reactors and grid links
+- 20 hand-crafted waves, two bosses and an endless overtime mode
+- General powers: Airstrike, EMP, Overcharge, Supply Drop
+- Command Point (CP) economy and wave intermission timer
+- Settings panel: rebindable keys, master / SFX / music volume controls
+- Admin panel with an infinite-credits toggle
+- Sound effects and ambient music via the Web Audio API
+- HUD chips, range toggle, hover tooltips and wave preview UI
+
+### Changed
+
+- Improved click-to-target behavior: left-clicking a tower selects it; build and move actions respect existing towers
+- Economy tuning and UI polish across the board
+- Reactor grid links now display animated effects and HUD indicators
+
+### Fixed
+
+- **Flame vents now aim at the nearest point on the purple enemy path** instead of pointing to the right by default
+- Sound system fixes and cleanup
+
+## Commit History
+
+For a full commit-by-commit history, run:
+
+```bash
+git log --oneline
+```
