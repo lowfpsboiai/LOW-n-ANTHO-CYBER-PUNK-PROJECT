@@ -1,7 +1,7 @@
 /* NEON GRID — canvas renderer */
 
-import { CELL, COLS, H, PATH_CELLS, ROWS, W, TOWERS } from "./data";
-import { BASE_POS, FLY_PATH, PATH_PX, type GameEngine } from "./engine";
+import { CELL, COLS, H, ROWS, W, TOWERS, DEFAULT_PATH_CELLS, isBuildable } from "./data";
+import { BASE_POS, FLY_PATH, type GameEngine } from "./engine";
 import type { HoverUi } from "./types";
 
 function hash(x: number, y: number) {
@@ -69,12 +69,24 @@ export function drawScene(
     ctx.stroke();
   }
 
+  const pathPx = eng ? eng.pathPx : [
+    { x: -20, y: 340 },
+    { x: 180, y: 340 },
+    { x: 180, y: 140 },
+    { x: 460, y: 140 },
+    { x: 460, y: 500 },
+    { x: 740, y: 500 },
+    { x: 740, y: 340 },
+    { x: 940, y: 340 },
+  ];
+  const pathCellSet = eng ? eng.pathCellSet : DEFAULT_PATH_CELLS;
+
   /* ambient city blocks */
   for (let cx = 0; cx < COLS; cx++) {
     for (let cy = 0; cy < ROWS; cy++) {
       const h = hash(cx, cy);
       const k = cx + "," + cy;
-      if (PATH_CELLS.has(k) || h < 0.82) continue;
+      if (pathCellSet.has(k) || h < 0.82) continue;
       const x = cx * CELL + 6;
       const y = cy * CELL + 6;
       const s = 14 + h * 18;
@@ -95,7 +107,7 @@ export function drawScene(
 
   /* ---- road ---- */
   ctx.fillStyle = "rgba(10,13,26,0.95)";
-  for (const k of PATH_CELLS) {
+  for (const k of pathCellSet) {
     const [cx, cy] = k.split(",").map(Number);
     ctx.fillRect(cx * CELL, cy * CELL, CELL, CELL);
   }
@@ -106,8 +118,8 @@ export function drawScene(
   ctx.shadowBlur = 10;
   ctx.shadowColor = "#ff2bd6";
   ctx.beginPath();
-  for (let i = 0; i < PATH_PX.length; i++) {
-    const p = PATH_PX[i];
+  for (let i = 0; i < pathPx.length; i++) {
+    const p = pathPx[i];
     if (i === 0) ctx.moveTo(p.x, p.y);
     else ctx.lineTo(p.x, p.y);
   }
@@ -117,9 +129,9 @@ export function drawScene(
   /* animated chevrons */
   const chevOff = (t * 40) % 40;
   ctx.fillStyle = "rgba(255,43,214,0.28)";
-  for (let i = 0; i < PATH_PX.length - 1; i++) {
-    const a = PATH_PX[i];
-    const b = PATH_PX[i + 1];
+  for (let i = 0; i < pathPx.length - 1; i++) {
+    const a = pathPx[i];
+    const b = pathPx[i + 1];
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     const ang = Math.atan2(b.y - a.y, b.x - a.x);
     const steps = Math.floor(len / 40);
@@ -142,7 +154,7 @@ export function drawScene(
   }
 
   /* ---- spawn portal ---- */
-  const sp = PATH_PX[0];
+  const sp = pathPx[0];
   ctx.save();
   ctx.strokeStyle = "rgba(255,74,94,0.8)";
   ctx.lineWidth = 3;
@@ -191,10 +203,8 @@ export function drawScene(
   if (ui.cell && ui.buildSel && eng) {
     const { cx, cy } = ui.cell;
     const def = TOWERS[ui.buildSel];
-    const k = cx + "," + cy;
     const ok =
-      !PATH_CELLS.has(k) &&
-      cx >= 0 && cy >= 0 && cx < COLS && cy < ROWS &&
+      isBuildable(cx, cy, pathCellSet) &&
       !eng.occupiedHas(cx, cy) &&
       eng.credits >= eng.costOf(ui.buildSel);
     const p = { x: cx * CELL + CELL / 2, y: cy * CELL + CELL / 2 };
@@ -299,7 +309,7 @@ export function drawScene(
 
   /* ---- enemies ---- */
   if (eng) {
-    for (const e of eng.enemies) drawEnemy(ctx, e, t);
+    for (const e of eng.enemies) drawEnemy(ctx, e, t, eng.pathPx);
   }
 
   /* ---- projectiles ---- */
@@ -770,11 +780,12 @@ function drawEnemy(
     bob: number;
     flying: boolean;
   },
-  t: number
+  t: number,
+  pathPx: { x: number; y: number }[]
 ) {
   const { x, y } = e.pos;
   const size = e.def.size;
-  const wps = e.flying ? FLY_PATH : PATH_PX;
+  const wps = e.flying ? FLY_PATH : pathPx;
   const wp = wps[Math.min(e.wpIdx, wps.length - 1)];
   const ang = Math.atan2(wp.y - y, wp.x - x);
   const bobY = e.flying ? Math.sin(t * 3 + e.bob) * 3 : 0;

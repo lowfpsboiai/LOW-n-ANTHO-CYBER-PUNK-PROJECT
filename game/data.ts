@@ -18,18 +18,6 @@ export const ROWS = 16;
 export const W = COLS * CELL; // 1000
 export const H = ROWS * CELL; // 640
 
-/** ground path waypoints in cell coords (col, row) — starts off-screen left */
-export const PATH: [number, number][] = [
-  [-1, 8],
-  [4, 8],
-  [4, 3],
-  [11, 3],
-  [11, 12],
-  [18, 12],
-  [18, 8],
-  [23, 8],
-];
-
 export const BASE_CELL: [number, number] = [23, 8]; // HQ center
 export const BASE_CELLS: Set<string> = new Set(
   [] as string[]
@@ -39,12 +27,22 @@ export function cellKey(cx: number, cy: number) {
   return cx + "," + cy;
 }
 
-/** cells covered by the road (unbuildable) */
-export const PATH_CELLS: Set<string> = (() => {
+/** HQ footprint (unbuildable) */
+(() => {
+  for (let c = 22; c <= 24; c++)
+    for (let r = 7; r <= 9; r++) BASE_CELLS.add(cellKey(c, r));
+})();
+
+export function cellCenter(cx: number, cy: number) {
+  return { x: cx * CELL + CELL / 2, y: cy * CELL + CELL / 2 };
+}
+
+/** cells covered by a road path (unbuildable) */
+export function pathCells(path: [number, number][]) {
   const s = new Set<string>();
-  for (let i = 0; i < PATH.length - 1; i++) {
-    const [x1, y1] = PATH[i];
-    const [x2, y2] = PATH[i + 1];
+  for (let i = 0; i < path.length - 1; i++) {
+    const [x1, y1] = path[i];
+    const [x2, y2] = path[i + 1];
     const dx = Math.sign(x2 - x1);
     const dy = Math.sign(y2 - y1);
     let x = x1;
@@ -57,22 +55,159 @@ export const PATH_CELLS: Set<string> = (() => {
     }
   }
   return s;
-})();
-
-/** HQ footprint (unbuildable) */
-(() => {
-  for (let c = 22; c <= 24; c++)
-    for (let r = 7; r <= 9; r++) BASE_CELLS.add(cellKey(c, r));
-})();
-
-export function cellCenter(cx: number, cy: number) {
-  return { x: cx * CELL + CELL / 2, y: cy * CELL + CELL / 2 };
 }
 
-export function isBuildable(cx: number, cy: number) {
+/** columns 18..24 are the HQ-side red zone: random routing never enters it.
+ *  The only road inside that zone is the fixed final approach along row 8. */
+export const HQ_ZONE_MIN_COL = 18;
+export const RANDOM_MAX_COL = HQ_ZONE_MIN_COL - 1; // 17
+export const HQ_ROW = 8;
+
+/** generate a randomized ground path for a new game */
+export function generatePath(): [number, number][] {
+  const randInt = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
+  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  const minRow = 1;
+  const maxRow = ROWS - 2;
+
+  for (let attempt = 0; attempt < 80; attempt++) {
+    let curY = randInt(minRow, maxRow);
+    let curX = randInt(1, 3);
+    const pts: [number, number][] = [[-1, curY], [curX, curY]];
+
+    // random number of vertical detours for this route
+    const maxTurns = randInt(3, 6);
+    const minTurns = 2;
+    let turns = 0;
+
+    // walk east, placing vertical segments at random columns
+    let nextCol = curX + randInt(1, 4);
+    while (nextCol <= RANDOM_MAX_COL - 1 && turns < maxTurns) {
+      curX = nextCol;
+      pts.push([curX, curY]);
+
+      // pick a new row at least 2 cells away, with random direction and distance
+      let ny = curY;
+      for (let tries = 0; tries < 20; tries++) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        const dist = randInt(2, 8);
+        ny = clamp(curY + dir * dist, minRow, maxRow);
+        if (Math.abs(ny - curY) >= 2) break;
+      }
+      if (Math.abs(ny - curY) < 2) {
+        ny = curY < (ROWS - 1) / 2 ? Math.min(maxRow, curY + 3) : Math.max(minRow, curY - 3);
+      }
+      pts.push([curX, ny]);
+      curY = ny;
+      turns++;
+      nextCol = curX + randInt(1, 4);
+    }
+
+    if (turns < minTurns) continue;
+
+    // run east to the edge of the random zone, then line up with the HQ row
+    if (curX < RANDOM_MAX_COL) {
+      curX = RANDOM_MAX_COL;
+      pts.push([curX, curY]);
+    }
+    if (curY !== HQ_ROW) {
+      curY = HQ_ROW;
+      pts.push([curX, curY]);
+    }
+
+    // fixed final approach through the red zone to HQ
+    pts.push([HQ_ZONE_MIN_COL, HQ_ROW]);
+    pts.push([23, HQ_ROW]);
+
+    // clean duplicate consecutive waypoints
+    const cleaned: [number, number][] = [];
+    for (const p of pts) {
+      const prev = cleaned[cleaned.length - 1];
+      if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) cleaned.push(p);
+    }
+
+    // validate: axis-aligned, inside playfield, no self-overlap, sensible length
+    let bad = false;
+    for (let i = 0; i < cleaned.length - 1; i++) {
+      const [x1, y1] = cleaned[i];
+      const [x2, y2] = cleaned[i + 1];
+      if (x1 !== x2 && y1 !== y2) { bad = true; break; }
+      if (x2 < 0 || x2 >= COLS || y2 < 0 || y2 >= ROWS) { bad = true; break; }
+    }
+    if (bad) continue;
+
+    // detect any revisited cell (self-overlap)
+    const seen = new Set<string>();
+    let overlap = false;
+    for (let i = 0; i < cleaned.length - 1; i++) {
+      const [x1, y1] = cleaned[i];
+      const [x2, y2] = cleaned[i + 1];
+      const dx = Math.sign(x2 - x1);
+      const dy = Math.sign(y2 - y1);
+      let px = x1, py = y1;
+      const steps = Math.abs(x2 - x1) + Math.abs(y2 - y1);
+      for (let s = 0; s <= steps; s++) {
+        const k = cellKey(px, py);
+        // joints are shared between consecutive segments by design
+        if (!(s === 0 && i > 0) && seen.has(k)) overlap = true;
+        seen.add(k);
+        if (s < steps) { px += dx; py += dy; }
+      }
+    }
+    if (overlap) continue;
+
+    const cellSet = pathCells(cleaned);
+    for (const k of cellSet) {
+      const [cx, cy] = k.split(",").map(Number);
+      // random portion must stay out of the red zone (cols 18..24)
+      if (cx >= HQ_ZONE_MIN_COL && !(cx <= 21 && cy === HQ_ROW) && k !== "22,8" && k !== "23,8") {
+        bad = true;
+        break;
+      }
+      // base footprint: only the fixed approach cells are allowed
+      if (BASE_CELLS.has(k) && k !== "23,8" && k !== "22,8") {
+        bad = true;
+        break;
+      }
+    }
+    if (bad) continue;
+    if (cellSet.size < 35 || cellSet.size > 110) continue;
+    return cleaned;
+  }
+
+  // Fallback: safe route with the same fixed approach
+  return [
+    [-1, 8],
+    [4, 8],
+    [4, 3],
+    [11, 3],
+    [11, 12],
+    [17, 12],
+    [17, 8],
+    [18, 8],
+    [23, 8],
+  ];
+}
+
+/** default path (used for menu preview / fallback) */
+export const DEFAULT_PATH: [number, number][] = [
+  [-1, 8],
+  [4, 8],
+  [4, 3],
+  [11, 3],
+  [11, 12],
+  [17, 12],
+  [17, 8],
+  [18, 8],
+  [23, 8],
+];
+
+export const DEFAULT_PATH_CELLS: Set<string> = pathCells(DEFAULT_PATH);
+
+export function isBuildable(cx: number, cy: number, blocked: Set<string> = DEFAULT_PATH_CELLS) {
   if (cx < 0 || cy < 0 || cx >= COLS || cy >= ROWS) return false;
   const k = cellKey(cx, cy);
-  if (PATH_CELLS.has(k) || BASE_CELLS.has(k)) return false;
+  if (blocked.has(k) || BASE_CELLS.has(k)) return false;
   return true;
 }
 

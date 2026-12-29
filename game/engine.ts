@@ -9,7 +9,6 @@ import {
   EARLY_BONUS_RATE,
   ENEMIES,
   INTERMISSION,
-  PATH,
   REACTOR_POWER,
   REACTOR_POWER_UP,
   SELL_REFUND,
@@ -24,6 +23,9 @@ import {
   cellCenter,
   cellKey,
   genEndlessWave,
+  generatePath,
+  isBuildable,
+  pathCells,
   upgradeCost,
   MOVE_FEE,
   REACTOR_LINK_BONUS,
@@ -47,21 +49,22 @@ import type {
 } from "./types";
 import { sfx } from "./sound";
 
-export const PATH_PX = PATH.map(([c, r]) => cellCenter(c, r));
 export const BASE_POS = cellCenter(23, 8);
 export const FLY_PATH = [
   { x: -30, y: BASE_POS.y },
   { x: BASE_POS.x, y: BASE_POS.y },
 ];
 
+export type PathPoint = { x: number; y: number };
+
 /* nearest point on the ground path, used to aim flame vents */
-function closestPathPoint(x: number, y: number) {
+export function closestPathPoint(pathPx: PathPoint[], x: number, y: number) {
   let bestD2 = Infinity;
   let bx = x;
   let by = y;
-  for (let i = 0; i < PATH_PX.length - 1; i++) {
-    const a = PATH_PX[i];
-    const b = PATH_PX[i + 1];
+  for (let i = 0; i < pathPx.length - 1; i++) {
+    const a = pathPx[i];
+    const b = pathPx[i + 1];
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len2 = dx * dx + dy * dy;
@@ -174,6 +177,10 @@ export class GameEngine {
   adminCredits = false;
   browned = false;
 
+  path: [number, number][];
+  pathPx: PathPoint[];
+  pathCellSet: Set<string>;
+
   private eid = 1;
   private tid = 1;
   private logId = 1;
@@ -184,6 +191,9 @@ export class GameEngine {
     this.mods = MODS[doctrine];
     this.hpMax = this.mods.hpMax;
     this.hp = this.hpMax;
+    this.path = generatePath();
+    this.pathPx = this.path.map(([c, r]) => cellCenter(c, r));
+    this.pathCellSet = pathCells(this.path);
     this.logEvent(
       `${DOCTRINES[doctrine].name} doctrine engaged. Build your grid.`, "mg"
     );
@@ -271,6 +281,8 @@ export class GameEngine {
     if (this.status !== "playing") return { ok: false, msg: "Game over" };
     const def = TOWERS[kind];
     const cost = this.adminCredits ? 0 : this.costOf(kind);
+    if (!isBuildable(cell.cx, cell.cy, this.pathCellSet))
+      return { ok: false, msg: "Can't build there" };
     if (this.occupied.has(cellKey(cell.cx, cell.cy)))
       return { ok: false, msg: "Cell occupied" };
     if (this.credits < cost) return { ok: false, msg: "Not enough credits" };
@@ -368,6 +380,8 @@ export class GameEngine {
   moveSelected(cell: Cell): { ok: boolean; msg: string } {
     const t = this.towers.find((x) => x.tid === this.selectedTowerId);
     if (!t) return { ok: false, msg: "No tower selected" };
+    if (!isBuildable(cell.cx, cell.cy, this.pathCellSet))
+      return { ok: false, msg: "Can't build there" };
     if (this.occupied.has(cellKey(cell.cx, cell.cy)))
       return { ok: false, msg: "Cell occupied" };
     const fee = Math.floor(t.spent * MOVE_FEE);
@@ -443,6 +457,7 @@ export class GameEngine {
   spawnEnemy(kind: keyof typeof ENEMIES) {
     const def = ENEMIES[kind];
     const hp = Math.round(def.hp * this.hpMultFor(this.waveNum));
+    const start = this.pathPx[0];
     const e: Enemy = {
       eid: this.eid++,
       def,
@@ -451,7 +466,7 @@ export class GameEngine {
       shield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       maxShield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       shieldTimer: 0,
-      pos: { x: FLY_PATH[0].x, y: FLY_PATH[0].y + (Math.random() * 30 - 15) },
+      pos: { x: start.x, y: start.y + (Math.random() * 30 - 15) },
       wpIdx: 0,
       flying: def.flying,
       dist: 0,
@@ -467,8 +482,8 @@ export class GameEngine {
     this.enemies.push(e);
     this.effects.push({
       type: "spawnportal",
-      x: PATH_PX[0].x,
-      y: PATH_PX[0].y,
+      x: start.x,
+      y: start.y,
       ttl: 0.5,
       maxTtl: 0.5,
       color: def.color,
@@ -715,7 +730,7 @@ export class GameEngine {
 
       if (e.stunT <= 0) {
         const speed = e.def.speed * (e.slowT > 0 ? 0.55 : 1);
-        const wps = e.flying ? FLY_PATH : PATH_PX;
+        const wps = e.flying ? FLY_PATH : this.pathPx;
         let remaining = speed * dt;
         while (remaining > 0 && e.wpIdx < wps.length) {
           const wp = wps[e.wpIdx];
@@ -782,7 +797,7 @@ export class GameEngine {
 
       // flame: continuous aura
       if (t.def.aura === "burnfield") {
-        const near = closestPathPoint(t.pos.x, t.pos.y);
+        const near = closestPathPoint(this.pathPx, t.pos.x, t.pos.y);
         t.angle = Math.atan2(near.y - t.pos.y, near.x - t.pos.x);
         let any = false;
         for (const e of this.enemies) {
