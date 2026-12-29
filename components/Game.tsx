@@ -154,6 +154,23 @@ export default function Game() {
   const [horde, setHorde] = useState(false);
   const [hordeTier, setHordeTier] = useState<1 | 2 | 3>(2);
   const [seedInput, setSeedInput] = useState("");
+  const [projectMaps, setProjectMaps] = useState<string[]>([]);
+  const [mapsOpen, setMapsOpen] = useState(false);
+
+  /* fetch the project maps/ folder for the menu map picker (horde on only) */
+  useEffect(() => {
+    if (!horde || !mapsOpen || projectMaps.length) return;
+    fetch("/api/maps")
+      .then((r) => r.json())
+      .then((j) => setProjectMaps(j.maps ?? []))
+      .catch(() => setProjectMaps([]));
+  }, [horde, mapsOpen, projectMaps.length]);
+
+  const pickProjectMap = (file: string) => {
+    setSeedInput(`map:${file}`);
+    flashToast(`Map loaded: ${file.replace(/\.json$/, "")}`);
+    sfx.play("click");
+  };
 
   const engineRef = useRef<GameEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -674,7 +691,44 @@ export default function Game() {
           >
             [ RANDOM ]
           </button>
+          <button
+            className="btn"
+            disabled={!horde}
+            onClick={() => {
+              setMapsOpen((o) => !o);
+              sfx.play("click");
+            }}
+          >
+            [ MAPS ]
+          </button>
         </div>
+        {horde && mapsOpen && (
+          <div className="forgeRow" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+            <div className="tierLabel" style={{ marginBottom: 2 }}>
+              SAVED MAPS{projectMaps.length ? ` (${projectMaps.length})` : " — none yet"}:
+            </div>
+            {projectMaps.length === 0 ? (
+              <div className="tierLabel" style={{ color: "#3aff8e" }}>
+                No saved maps yet — open the MAP CREATOR below, paint one, then SAVE TO PROJECT.
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {projectMaps.map((f) => (
+                  <button
+                    key={f}
+                    className={`btn tierBtn ${seedInput === `map:${f}` ? "on" : ""}`}
+                    onClick={() => pickProjectMap(f)}
+                  >
+                    {f.replace(/\.json$/, "")}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 10, color: "#6d78a8" }}>
+              Selected: <b style={{ color: "#00f0ff" }}>{seedInput || "— (seeded map)"}</b>
+            </div>
+          </div>
+        )}
         {horde && (
           <div className="forgeRow">
             <span className="tierLabel">MAP TIER:</span>
@@ -697,6 +751,15 @@ export default function Game() {
           </div>
         )}
         <div className="centerRow">
+          <button
+            className="btn"
+            onClick={() => {
+              sfx.play("click");
+              window.location.href = "/editor";
+            }}
+          >
+            [ MAP CREATOR ]
+          </button>
           <button
             className="btn solid"
             disabled={!doctrine}
