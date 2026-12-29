@@ -513,13 +513,14 @@ export class GameEngine {
       shield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       maxShield: def.shield ? Math.round(def.shield * this.hpMultFor(this.waveNum)) : 0,
       shieldTimer: 0,
-      pos: {
-        x: GATES[Math.floor(Math.random() * GATES.length)].x,
-        y:
-          GATES.length > 1
-            ? GATES[0].y + (Math.random() * 60 - 30)
-            : GATES[0].y + (Math.random() * 30 - 15),
-      },
+      pos: (() => {
+        const g = GATES[Math.floor(Math.random() * GATES.length)];
+        const jitter = GATES.length > 1 ? 30 : 15;
+        return {
+          x: g.x + (Math.random() * 10 - 5),
+          y: g.y + (Math.random() * (jitter * 2) - jitter),
+        };
+      })(),
       wpIdx: 0,
       flying: def.flying,
       flood: MOVE_MODE === "flood" && !def.flying ? makeFloodState() : undefined,
@@ -536,8 +537,8 @@ export class GameEngine {
     this.enemies.push(e);
     this.effects.push({
       type: "spawnportal",
-      x: PATH_PX[0].x,
-      y: PATH_PX[0].y,
+      x: e.pos.x,
+      y: e.pos.y,
       ttl: 0.5,
       maxTtl: 0.5,
       color: def.color,
