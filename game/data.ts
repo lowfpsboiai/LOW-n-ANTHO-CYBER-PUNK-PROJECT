@@ -64,17 +64,21 @@ export function pathCells(path: [number, number][]) {
   return s;
 }
 
-/** generate a randomized ground path for a new game */
+/** generate a randomized ground path for a new game.
+ *  The route enters from a random border (west, north or south), wanders the
+ *  random zone (columns 0..RANDOM_MAX_COL) with alternating horizontal and
+ *  vertical runs of random direction and length — westward backtracks and
+ *  staircase jogs included — then joins the fixed final approach to the HQ. */
 export function generatePath(): [number, number][] {
   const randInt = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
   const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
   const minRow = 1;
   const maxRow = ROWS - 2;
 
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     // choose which border the route enters from: west, north or south
     const roll = Math.random();
-    const side: "left" | "top" | "bottom" = roll < 0.4 ? "left" : roll < 0.7 ? "top" : "bottom";
+    const side: "left" | "top" | "bottom" = roll < 0.3 ? "left" : roll < 0.65 ? "top" : "bottom";
 
     let curX: number;
     let curY: number;
@@ -85,52 +89,54 @@ export function generatePath(): [number, number][] {
       curX = randInt(1, 3);
       pts.push([-1, curY], [curX, curY]);
     } else {
-      // enter from the top (row -1) or bottom (row ROWS) border at a random column,
-      // travel inward to a random row, then keep heading east through the random zone
-      curX = randInt(1, Math.max(1, Math.floor(RANDOM_MAX_COL * 0.55)));
+      // enter from the top (row -1) or bottom (row ROWS) border at any random column
+      curX = randInt(1, RANDOM_MAX_COL - 1);
       curY = randInt(minRow, maxRow);
       const entryY = side === "top" ? -1 : ROWS;
       pts.push([curX, entryY], [curX, curY]);
     }
 
-    // random number of vertical detours for this route
-    const maxTurns = randInt(3, 7);
-    const minTurns = 2;
-    let turns = 0;
-
-    // walk east, placing vertical segments at random columns
-    let nextCol = curX + randInt(1, 5);
-    while (nextCol <= RANDOM_MAX_COL - 1 && turns < maxTurns) {
-      curX = nextCol;
-      pts.push([curX, curY]);
-
-      // pick a new row at least 2 cells away, with random direction and distance
-      let ny = curY;
-      for (let tries = 0; tries < 20; tries++) {
-        const dir = Math.random() < 0.5 ? -1 : 1;
-        const dist = randInt(2, Math.max(4, Math.floor(ROWS / 2)));
-        ny = clamp(curY + dir * dist, minRow, maxRow);
-        if (Math.abs(ny - curY) >= 2) break;
+    // random self-avoiding walk: alternate horizontal and vertical runs,
+    // each with random direction (including westward backtracks) and length
+    const segments = randInt(4, 9);
+    let horizontalNext = side !== "left"; // west entry came in horizontally, top/bottom vertically
+    for (let s = 0; s < segments; s++) {
+      if (horizontalNext) {
+        const dir = Math.random() < 0.62 ? 1 : -1; // mostly east, sometimes double back west
+        const len = randInt(1, 7);
+        let nx = clamp(curX + dir * len, 0, RANDOM_MAX_COL);
+        if (nx === curX) {
+          // pinned against the west edge: run the other way
+          nx = clamp(curX - dir * len, 0, RANDOM_MAX_COL);
+          if (nx === curX) { horizontalNext = false; continue; }
+        }
+        curX = nx;
+        pts.push([curX, curY]);
+      } else {
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        const len = randInt(1, Math.max(4, Math.floor(ROWS / 2)));
+        let ny = clamp(curY + dir * len, minRow, maxRow);
+        if (ny === curY) {
+          // pinned against the top/bottom edge: run the other way
+          ny = clamp(curY - dir * len, minRow, maxRow);
+          if (ny === curY) { horizontalNext = true; continue; }
+        }
+        curY = ny;
+        pts.push([curX, curY]);
       }
-      if (Math.abs(ny - curY) < 2) {
-        ny = curY < (ROWS - 1) / 2 ? Math.min(maxRow, curY + 3) : Math.max(minRow, curY - 3);
-      }
-      pts.push([curX, ny]);
-      curY = ny;
-      turns++;
-      nextCol = curX + randInt(1, 5);
+      horizontalNext = !horizontalNext;
     }
 
-    if (turns < minTurns) continue;
-
-    // run east to the edge of the random zone, then line up with the HQ row
-    if (curX < RANDOM_MAX_COL) {
-      curX = RANDOM_MAX_COL;
-      pts.push([curX, curY]);
-    }
-    if (curY !== HQ_ROW) {
-      curY = HQ_ROW;
-      pts.push([curX, curY]);
+    // join the start of the fixed approach [RANDOM_MAX_COL, HQ_ROW].
+    // Pick a random corner order (horizontal-first or vertical-first) to get there.
+    const targetX = RANDOM_MAX_COL;
+    const targetY = HQ_ROW;
+    if (Math.random() < 0.5) {
+      if (curX !== targetX) { curX = targetX; pts.push([curX, curY]); }
+      if (curY !== targetY) { curY = targetY; pts.push([curX, curY]); }
+    } else {
+      if (curY !== targetY) { curY = targetY; pts.push([curX, curY]); }
+      if (curX !== targetX) { curX = targetX; pts.push([curX, curY]); }
     }
 
     // fixed final approach through the red zone to HQ
@@ -190,7 +196,8 @@ export function generatePath(): [number, number][] {
       }
     }
     if (bad) continue;
-    if (cellSet.size < 35 || cellSet.size > 175) continue;
+    if (cleaned.length < 6) continue;
+    if (cellSet.size < 45 || cellSet.size > 175) continue;
     return cleaned;
   }
 
