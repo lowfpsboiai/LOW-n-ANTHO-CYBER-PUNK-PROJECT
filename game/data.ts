@@ -233,8 +233,6 @@ export const REACTOR_POWER_UP = 4;
 export const REACTOR_LINK_BONUS = 0.15; // +15% of one reactor's output per link
 /** reactors link only when edge-adjacent (one cell apart, no diagonals) */
 export const REACTOR_LINK_RANGE = CELL + 1;
-/** power wiring: max distance from a power source (reactor / HQ) for a tower to be wired */
-export const POWER_WIRE_RANGE = 130;
 
 /* ---- enemies ---- */
 

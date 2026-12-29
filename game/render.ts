@@ -213,23 +213,6 @@ export function drawScene(
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    /* wire-range hint: circle around every power source (reactors + HQ) */
-    if (def.powerDraw > 0 && def.id !== "reactor") {
-      ctx.save();
-      ctx.strokeStyle = "rgba(255,233,74,0.5)";
-      ctx.setLineDash([3, 4]);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(BASE_POS.x, BASE_POS.y, 130, 0, Math.PI * 2);
-      ctx.stroke();
-      for (const s of eng.towers) {
-        if (s.def.id !== "reactor") continue;
-        ctx.beginPath();
-        ctx.arc(s.pos.x, s.pos.y, 130, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
     ctx.restore();
   }
 
@@ -287,34 +270,6 @@ export function drawScene(
         ctx.fill();
         ctx.restore();
       }
-    }
-    /* power wires — source to each tower it feeds */
-    if (eng.wireMap && eng.wireMap.size > 0) {
-      const byTid = new Map(eng.towers.map((tw) => [tw.tid, tw]));
-      ctx.save();
-      ctx.strokeStyle = "rgba(255,233,74,0.4)";
-      ctx.shadowBlur = 6;
-      ctx.shadowColor = "rgba(255,233,74,0.8)";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 5]);
-      ctx.lineDashOffset = -t * 40;
-      for (const [tid, srcTid] of eng.wireMap) {
-        const tw = byTid.get(tid);
-        if (!tw) continue;
-        const src: { x: number; y: number } | undefined =
-          srcTid === GameEngine.HQ_TID
-            ? { x: BASE_POS.x, y: BASE_POS.y }
-            : (() => {
-                const s = byTid.get(srcTid);
-                return s ? { x: s.pos.x, y: s.pos.y } : undefined;
-              })();
-        if (!src) continue;
-        ctx.beginPath();
-        ctx.moveTo(src.x, src.y);
-        ctx.lineTo(tw.pos.x, tw.pos.y);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
     for (const tw of eng.towers) {
       (tw as any).linked = linkedSet.has(tw.tid);
@@ -549,7 +504,7 @@ export function drawScene(
 function drawTower(
   ctx: CanvasRenderingContext2D,
   kind: string,
-  tw: { pos: { x: number; y: number }; level: number; angle: number; flashT: number; range: number; tid: number; wireT: number; def: { color: string; aura?: string; powerDraw: number } },
+  tw: { pos: { x: number; y: number }; level: number; angle: number; flashT: number; range: number; def: { color: string; aura?: string } },
   t: number,
   eng: GameEngine,
   showRanges: boolean
@@ -792,29 +747,6 @@ function drawTower(
     ctx.moveTo(x - 12, y - 14);
     ctx.lineTo(x + 12, y + 10);
     ctx.stroke();
-    ctx.restore();
-  }
-
-  /* unwired: dim + flicker the whole tower */
-  if (
-    eng.wireMap &&
-    tw.def.powerDraw > 0 &&
-    kind !== "reactor" &&
-    !eng.wireMap.has(tw.tid)
-  ) {
-    const flick =
-      0.55 + 0.3 * Math.sin(t * 24 + tw.wireT * 40) + Math.random() * 0.15;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0.25, Math.min(1, 1 - flick * 0.55));
-    ctx.strokeStyle = "rgba(255,74,94,0.9)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, 16, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(255,74,94,0.95)";
-    ctx.font = MONO(9);
-    ctx.textAlign = "center";
-    ctx.fillText("UNWIRED", x, y - 20);
     ctx.restore();
   }
 }
